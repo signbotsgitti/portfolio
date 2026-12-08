@@ -28,13 +28,37 @@ export const schluesselKonto = (k) => `konto:${k.nr}`;
 export function ausStand(stand) {
   const klassen = {};
   for (const d of stand.depots ?? []) for (const pos of d.positionen ?? []) if (pos.klasse && pos.klasse !== KLASSEN[0]) klassen[pos.isin] = pos.klasse;
-  return { ...alsV2({ ...(stand.plan ?? {}), v: 1 }, String(stand.heute).slice(0, 10)), klassen, namen: {} };
+  const heute = String(stand.heute).slice(0, 10);
+  return ordne({ ...alsV2({ ...(stand.plan ?? {}), v: 1 }, heute), klassen, namen: {} }, heute);
 }
 
 /** Was im Fach „plan“ liegt -> Plan der App. Ältere Fassungen werden umgestellt (siehe alsV2). */
 export function ausSpeicher(obj, heute) {
   if (!obj) return null;
-  return alsV2(obj.v2 ?? obj, heute);
+  return ordne(alsV2(obj.v2 ?? obj, heute), heute);
+}
+
+// Einordnung in die Themen der Einstellungen (Haushalt, Einkünfte, Ausgaben, Versicherungen, Immobilien, Renten, …)
+const VERSICHERUNG = /versicher|\blv\s*\d*\b|police|versorgungswerk|\bbu\b|\bpkv\b|\bkv\b|haftpflicht|pflege-?v|rechtsschutz|hausrat|riester|r(ü|ue)rup|basisrente/i;
+const RENTE = /rente|pension|versorgungswerk|ruhegeld|ruhegehalt/i;
+/**
+ * Ordnet einen Plan, der noch nicht durch die Einstellungen mit Themen gegangen ist, in deren Themen ein, nach dem Namen:
+ * Eine Einnahme wird Rente oder Einkunft, eine feste Ausgabe Versicherung oder Ausgabe. Was nach Versicherung klingt und
+ * zu einem Monat Geld bringt (eine künftige einmalige Einnahme oder ein Wert mit Verkaufsmonat), wird zur Auszahlung
+ * einer Versicherung. An der Hochrechnung ändert das nichts. Was die Einstellungen gespeichert haben (ordnung: 2), bleibt.
+ */
+export function ordne(plan, heute) {
+  if (!plan || plan.ordnung === 2) return plan;
+  const jetzt = monatIso(monatNr(heute)), ids = new Set((plan.werte ?? []).map((w) => w.id));
+  const werte = (plan.werte ?? []).map((w) => ((w.art ?? "wert") === "wert" && !w.liquide && !leer(w.verkauf) && VERSICHERUNG.test(w.name ?? "") ? { ...w, art: "auszahlung" } : w)), einmal = [];
+  for (const e of plan.einmal ?? []) {
+    if (!(e.betrag > 0 && !leer(e.am) && e.am > jetzt && VERSICHERUNG.test(e.name ?? ""))) { einmal.push(e); continue; }
+    const id = neueId("w", ids); ids.add(id);
+    werte.push({ id, art: "auszahlung", name: e.name, klasse: "Sonstiges", wert: 0, stand: jetzt, verkauf: e.am, kosten: 0, liquide: false, auszahlung: e.betrag, ...(e.ziele?.length ? { ziele: e.ziele } : {}) });
+  }
+  return { ...plan, ordnung: 2, einmal, werte,
+    einnahmen: (plan.einnahmen ?? []).map((e) => (!leer(e.objekt) || e.art === "rente" || e.art === "einkunft" ? e : { ...e, art: RENTE.test(e.name ?? "") ? "rente" : "einkunft" })),
+    ausgaben: (plan.ausgaben ?? []).map((a) => (a.art === "versicherung" || a.art === "ausgabe" ? a : { ...a, art: VERSICHERUNG.test(a.name ?? "") ? "versicherung" : "ausgabe" })) };
 }
 /**
  * Plan der App -> was im Fach „plan“ liegt. Daneben steht ein Abbild in der alten Form (Alter statt Datum), damit
@@ -52,7 +76,7 @@ export function fuerSpeicher(plan) {
     istRechnung: plan.istRechnung, korrektur: plan.korrektur ?? null, inflation: plan.inflation ?? 0, schwankungen: plan.schwankungen ?? {},
     schulden: (plan.schulden ?? []).map((x) => ({ name: x.name, heute: x.heute, ende: x.ende, restAmEnde: x.restAmEnde ?? 0, rate: x.rate ?? 0, ...(x.tilgungAus ? { tilgungAus: x.tilgungAus } : {}), ...(x.anschluss ? { anschluss: x.anschluss } : {}) })),
     einmal: (plan.einmal ?? []).map((x) => ({ name: x.name, alter: alter(x.am) ?? 0, betrag: x.betrag, ...(x.ziele?.length ? { ziele: x.ziele } : {}) })),
-    ausgaben: (plan.ausgaben ?? []).map((x) => ({ name: x.name, betrag: x.betrag, bis: alter(x.bis) })), ausgabenImBedarf: plan.ausgabenImBedarf !== false,
+    ausgaben: (plan.ausgaben ?? []).map((x) => ({ name: x.name, betrag: x.betrag, bis: alter(x.bis ?? (plan.werte ?? []).find((w) => !leer(x.objekt) && w.id === x.objekt)?.verkauf) })), ausgabenImBedarf: plan.ausgabenImBedarf !== false,
     klassen: plan.klassen ?? {}, namen: plan.namen ?? {},
     v2: plan,
   };
@@ -87,10 +111,10 @@ const nachId = (a, b) => (String(a.id ?? "") < String(b.id ?? "") ? -1 : 1);
 /** Sind zwei Pläne inhaltlich gleich (für „ungespeicherte Änderungen“)? Planstände und Stichtage zählen nicht. */
 export function gleich(a, b) {
   const kern = (p) => {
-    const { staende, beginn, ...rest } = p ?? {};
+    const { staende, beginn, ordnung, ...rest } = p ?? {};
     return JSON.stringify(kanon({ ...rest, phasen: [...(rest.phasen ?? [])].sort((x, y) => (x.ab ?? "") < (y.ab ?? "") ? -1 : 1),
       werte: (rest.werte ?? []).map(({ stand, ...w }) => w).sort(nachId), schulden: (rest.schulden ?? []).map(({ stand, ...k }) => k).sort(nachId),
-      einnahmen: (rest.einnahmen ?? []).map((e) => JSON.stringify(kanon(e))).sort() }));
+      einnahmen: (rest.einnahmen ?? []).map((e) => JSON.stringify(kanon(e))).sort(), ausgaben: (rest.ausgaben ?? []).map((e) => JSON.stringify(kanon(e))).sort() }));
   };
   return kern(a) === kern(b);
 }
@@ -115,6 +139,20 @@ export function leseMonat(text, minJahr = 1990) {
   return jahr >= minJahr && jahr <= 2150 && monat >= 1 && monat <= 12 ? `${jahr}-${String(monat).padStart(2, "0")}` : null;
 }
 export const zeigeMonat = (iso) => { const m = /^(\d{4})-(\d{2})/.exec(String(iso ?? "")); return m ? `${m[2]}/${m[1]}` : ""; };
+/**
+ * Tag, wie man ihn tippt: "07.12.2026", "7.1.2026", "07122026", auch mit Komma, Schrägstrich, Bindestrich oder Leerzeichen
+ * dazwischen (die Zifferntastatur des iPhones hat keinen Punkt), oder "2026-12-07" -> "2026-12-07"; null bei Unlesbarem.
+ */
+export function leseTag(text) {
+  const s = String(text ?? "").trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s), j, mo, t;
+  if (m) { j = Number(m[1]); mo = Number(m[2]); t = Number(m[3]); }
+  else if ((m = /^(\d{1,2})\s*[.,/\- ]\s*(\d{1,2})\s*[.,/\- ]\s*(\d{4})$/.exec(s) ?? /^(\d{2})(\d{2})(\d{4})$/.exec(s))) { t = Number(m[1]); mo = Number(m[2]); j = Number(m[3]); }
+  else return null;
+  const d = new Date(Date.UTC(j, mo - 1, t));
+  return j >= 1990 && j <= 2150 && d.getUTCFullYear() === j && d.getUTCMonth() === mo - 1 && d.getUTCDate() === t ? `${j}-${String(mo).padStart(2, "0")}-${String(t).padStart(2, "0")}` : null;
+}
+export const zeigeTag = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso ?? "")); return m ? `${m[3]}.${m[2]}.${m[1]}` : ""; };
 export const zeigeBetrag = (n) => (leer(n) ? "" : new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 }).format(n));
 export const zeigeProzent = (n) => (leer(n) ? "" : new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2, useGrouping: false }).format(n));
 /** Alter einer Person in einem Monat (volle Jahre); null ohne Geburtsmonat. */
@@ -134,36 +172,50 @@ const kreditForm = (k) => ({
   amEnde: k.anschluss ? "anschluss" : quellKlassen().includes(k.tilgungAus) ? `aus:${k.tilgungAus}` : "",
   zins: zeigeProzent(k.anschluss?.zins), tilgung: zeigeProzent(k.anschluss?.tilgung), abloesung: k.anschluss?.abloesung ?? "", abloesungAus: k.anschluss?.abloesungAus ?? "",
 });
-const einnahmeForm = (x) => ({ objekt: "", name: x.name, ab: x.ab ?? "", bis: x.bis ?? "", betrag: zeigeBetrag(x.betrag), steigerung: zeigeProzent(x.steigerung), person: leer(x.person) ? "" : String(x.person) });
+const einnahmeForm = (x) => ({ name: x.name, ab: x.ab ?? "", bis: x.bis ?? "", betrag: zeigeBetrag(x.betrag), steigerung: zeigeProzent(x.steigerung), person: leer(x.person) ? "" : String(x.person) });
+const einkunftForm = (x) => ({ ...einnahmeForm(x), objekt: "" });
+const ausgabeForm = (x) => ({ name: x.name, betrag: zeigeBetrag(x.betrag), bis: x.bis ?? "" });
 
-/** Plan -> Formular (alles als Text, so wie es in den Feldern steht). Kredite und Mieten stehen bei ihrem Objekt. */
+/**
+ * Plan -> Formular (alles als Text, so wie es in den Feldern steht), gegliedert nach den Themen der Einstellungen:
+ * Kredite und Mieten stehen bei ihrer Immobilie, Renten getrennt von den übrigen Einkünften, und eine Versicherung
+ * trägt ihren Beitrag und, wenn vereinbart, ihre Auszahlung.
+ */
 export function formAusPlan(plan) {
   const ren = {}, schw = {};
   for (const [k] of RENDITE_FELDER) { ren[k] = zeigeProzent(plan.renditen?.[k]); schw[k] = zeigeProzent(plan.schwankungen?.[k]); }
   const werte = plan.werte ?? [], immoIds = new Set(werte.filter((w) => w.art === "immobilie").map((w) => w.id));
   const beim = (x) => !leer(x.objekt) && immoIds.has(x.objekt);
+  const frei = (plan.einnahmen ?? []).filter((x) => !beim(x));
+  // Versicherungen: Auszahlungen mit ihrem Beitrag (die erste feste Ausgabe, die an ihnen hängt), dazu Beiträge ohne Auszahlung
+  const auszahlungen = werte.filter((w) => w.art === "auszahlung"), auszIds = new Set(auszahlungen.map((w) => w.id));
+  const beitrag = new Map(), ausgaben = [];
+  for (const a of plan.ausgaben ?? []) { if (!leer(a.objekt) && auszIds.has(a.objekt) && !beitrag.has(a.objekt)) beitrag.set(a.objekt, a); else ausgaben.push(a); }
   return {
     personen: (plan.personen ?? []).map((p) => ({ name: p.name ?? "", geburt: p.geburt ?? "" })), ende: plan.ende ?? "",
     reihenfolge: plan.reihenfolge, istRechnung: plan.istRechnung,
     renditeAllgemein: zeigeProzent(plan.renditeAllgemein), renditen: ren, schwankungen: schw, inflation: zeigeProzent(plan.inflation || null),
     ueberbrueckung: zeigeProzent(plan.ueberbrueckung ?? UEBERBRUECKUNG), steuer: zeigeProzent(plan.steuer || null), lueckenOk: plan.lueckenOk ? "ja" : "nein",
     phasen: (plan.phasen ?? []).map((x) => ({ ab: x.ab ?? "", betrag: zeigeBetrag(x.betrag) })),
-    einnahmen: (plan.einnahmen ?? []).filter((x) => !beim(x)).map(einnahmeForm),
-    ausgaben: (plan.ausgaben ?? []).map((x) => ({ name: x.name, betrag: zeigeBetrag(x.betrag), bis: x.bis ?? "" })), ausgabenImBedarf: plan.ausgabenImBedarf === false ? "nein" : "ja",
+    einnahmen: frei.filter((x) => x.art !== "rente").map(einkunftForm), renten: frei.filter((x) => x.art === "rente").map(einnahmeForm),
+    ausgaben: ausgaben.filter((x) => x.art !== "versicherung").map(ausgabeForm), ausgabenImBedarf: plan.ausgabenImBedarf === false ? "nein" : "ja",
+    versicherungen: [
+      ...auszahlungen.map((w) => ({
+        id: w.id ?? "", name: w.name, beitrag: zeigeBetrag(beitrag.get(w.id)?.betrag ?? null), beitragBis: beitrag.get(w.id)?.bis ?? "", klasse: w.klasse, wert: zeigeBetrag(w.wert || null),
+        verkauf: w.verkauf ?? "", auszahlung: zeigeBetrag(w.auszahlung || null), tilgt: w.tilgt ?? "", zins: zeigeProzent(w.zwischen?.zins), tilgung: zeigeProzent(w.zwischen?.tilgung), kosten: zeigeProzent(w.kosten || null), ziele: zieleForm(w.ziele),
+      })),
+      ...ausgaben.filter((x) => x.art === "versicherung").map((x) => ({ id: "", name: x.name, beitrag: zeigeBetrag(x.betrag), beitragBis: x.bis ?? "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [] })),
+    ],
     einmal: (plan.einmal ?? []).map((x) => ({ name: x.name, am: x.am ?? "", art: x.betrag < 0 ? "abfluss" : "zufluss", betrag: zeigeBetrag(Math.abs(x.betrag)), ziele: x.betrag < 0 ? [] : zieleForm(x.ziele) })),
     kredite: (plan.schulden ?? []).filter((k) => !beim(k)).map(kreditForm),
     immobilien: werte.filter((w) => w.art === "immobilie").map((w) => ({
       id: w.id ?? "", name: w.name, wert: zeigeBetrag(w.wert), verkauf: w.verkauf ?? "", kosten: zeigeProzent(w.kosten || null), ziele: zieleForm(w.ziele),
       mieten: (plan.einnahmen ?? []).filter((e) => e.objekt === w.id).map(einnahmeForm), kredite: (plan.schulden ?? []).filter((k) => k.objekt === w.id).map(kreditForm),
     })),
-    auszahlungen: werte.filter((w) => w.art === "auszahlung").map((w) => ({
-      id: w.id ?? "", name: w.name, klasse: w.klasse, wert: zeigeBetrag(w.wert), verkauf: w.verkauf ?? "", auszahlung: zeigeBetrag(w.auszahlung || null), tilgt: w.tilgt ?? "",
-      zins: zeigeProzent(w.zwischen?.zins), tilgung: zeigeProzent(w.zwischen?.tilgung), kosten: zeigeProzent(w.kosten || null), ziele: zieleForm(w.ziele),
-    })),
     werte: werte.filter((w) => w.art !== "immobilie" && w.art !== "auszahlung").map((w) => ({
       id: w.id ?? "", name: w.name, klasse: w.klasse, wert: zeigeBetrag(w.wert), liquide: w.liquide ? "ja" : "nein", verkauf: w.verkauf ?? "", kosten: zeigeProzent(w.kosten || null), ziele: zieleForm(w.ziele),
     })),
-    korrektur: { ab: plan.korrektur?.ab ?? "", bis: plan.korrektur?.bis ?? "", betrag: zeigeBetrag(plan.korrektur?.betrag) },
+    korrektur: { ab: zeigeTag(plan.korrektur?.ab), bis: zeigeTag(plan.korrektur?.bis), betrag: zeigeBetrag(plan.korrektur?.betrag) },
     klassen: { ...(plan.klassen ?? {}) }, namen: { ...(plan.namen ?? {}) }, startNeu: "",
   };
 }
@@ -176,7 +228,7 @@ export function planAusForm(f, heute, alt = null) {
   const fehler = [], jetzt = monatIso(monatNr(heute));
   const liste = (x) => Object.values(x ?? {});
   const zahl = (text, was, min, max) => { const n = leseZahl(text); if (n === null || n < min || n > max) { fehler.push(`${was}: Zahl von ${zeigeBetrag(min)} bis ${zeigeBetrag(max)}.`); return null; } return n; };
-  const monat = (text, was, minJahr) => { const m = leseMonat(text, minJahr); if (m === null) fehler.push(`${was}: Monat und Jahr, zum Beispiel 03/2035.`); return m; };
+  const monat = (text, was, minJahr) => { const m = leseMonat(text, minJahr); if (m === null) fehler.push(`${was}: Monat und Jahr wählen.`); return m; };
   const optMonat = (text, was) => (leer(text) ? null : monat(text, was));
   const prozent = (text, was, min, max, sonst = 0) => (leer(text) ? sonst : zahl(text, was, min, max));
   const name = (x) => String(x ?? "").trim().slice(0, 60);
@@ -197,20 +249,20 @@ export function planAusForm(f, heute, alt = null) {
   };
   const ERLOES = { Bei: "Beim Erlös", bei: "beim Erlös", des: "des Erlöses" }, ZAHLUNG = { Bei: "Bei der Zahlung", bei: "bei der Zahlung", des: "der Zahlung" };
 
-  // Start
-  const personen = liste(f.personen).filter((p, i) => i === 0 || !(leer(p.name) && leer(p.geburt))).map((p, i) => ({ name: name(p.name), geburt: monat(p.geburt, `Person ${i + 1}, geboren`, 1900) }));
-  if (!personen.length) fehler.push("Start: Mindestens eine Person mit Geburtsmonat angeben.");
-  for (const p of personen) if (p.geburt !== null && p.geburt > jetzt) fehler.push("Start: Ein Geburtsmonat liegt in der Zukunft.");
-  const ende = monat(f.ende, "Ende der Rechnung");
-  if (ende !== null && ende <= jetzt) fehler.push("Ende der Rechnung: Der Monat muss in der Zukunft liegen.");
-  if (ende !== null && monatNr(ende) - monatNr(jetzt) > 1200) fehler.push("Ende der Rechnung: höchstens 100 Jahre voraus.");
+  // Haushalt
+  const personen = liste(f.personen).filter((p, i) => i === 0 || !(leer(p.name) && leer(p.geburt))).map((p, i) => ({ name: name(p.name), geburt: monat(p.geburt, `Haushalt, Person ${i + 1}, geboren`, 1900) }));
+  if (!personen.length) fehler.push("Haushalt: Mindestens eine Person mit Geburtsmonat angeben.");
+  for (const p of personen) if (p.geburt !== null && p.geburt > jetzt) fehler.push("Haushalt: Ein Geburtsmonat liegt in der Zukunft.");
+  const ende = monat(f.ende, "Haushalt, Ende der Rechnung");
+  if (ende !== null && ende <= jetzt) fehler.push("Haushalt, Ende der Rechnung: Der Monat muss in der Zukunft liegen.");
+  if (ende !== null && monatNr(ende) - monatNr(jetzt) > 1200) fehler.push("Haushalt, Ende der Rechnung: höchstens 100 Jahre voraus.");
 
   // Kredite (frei oder bei einer Immobilie)
   const schulden = [];
   const leseKredit = (x, was, objekt) => {
     const heuteWert = zahl(x.heute, `${was}, Restschuld heute`, 0, 1e9);
     const endeK = leer(x.ende) ? null : leseMonat(x.ende);
-    if (endeK === null) fehler.push(`${was}, Vertragsende: Monat und Jahr, zum Beispiel 07/2031.`);
+    if (endeK === null) fehler.push(`${was}, Vertragsende: Monat und Jahr wählen.`);
     const k = { id: null, name: name(x.name), heute: heuteWert, stand: jetzt, ende: endeK, restAmEnde: leer(x.restAmEnde) ? 0 : zahl(x.restAmEnde, `${was}, Restschuld am Ende`, 0, 1e9), rate: leer(x.rate) ? 0 : zahl(x.rate, `${was}, Rate im Monat`, 0, 1e6), objekt };
     if (!k.name) fehler.push(`${was}: Name fehlt.`);
     if (k.heute !== null && k.restAmEnde !== null && k.restAmEnde > k.heute) fehler.push(`${was}: Die Restschuld am Ende ist höher als die heutige.`);
@@ -222,7 +274,7 @@ export function planAusForm(f, heute, alt = null) {
       if (k.restAmEnde !== null && !(k.restAmEnde > 0)) fehler.push(`${was}: Eine Anschlussfinanzierung braucht eine Restschuld am Ende.`);
       k.anschluss = { zins, tilgung };
       const abl = leer(x.abloesung) ? null : leseMonat(x.abloesung), aus = String(x.abloesungAus ?? "");
-      if (!leer(x.abloesung) && abl === null) fehler.push(`${was}, Ablösung: Monat und Jahr, zum Beispiel 03/2035.`);
+      if (!leer(x.abloesung) && abl === null) fehler.push(`${was}, Ablösung: Monat und Jahr wählen.`);
       if (abl !== null && endeK !== null && abl <= endeK) fehler.push(`${was}: Die Ablösung muss nach dem Vertragsende liegen.`);
       if (leer(x.abloesung) && aus !== "") fehler.push(`${was}: Für die Ablösung fehlt der Monat.`);
       if (abl !== null) { k.anschluss.abloesung = abl; if (quellKlassen().includes(aus)) k.anschluss.abloesungAus = aus; }
@@ -236,18 +288,27 @@ export function planAusForm(f, heute, alt = null) {
   const leerKredit = (x) => leer(x.name) && leer(x.heute) && leer(x.ende) && leer(x.restAmEnde) && leer(x.rate);
 
   // Bestand: Immobilien mit Mieten und Krediten
-  const werte = [], einnahmen = [];
-  const leseEinnahme = (x, was, objekt) => {
+  const werte = [], einnahmen = [], ausgaben = [];
+  const leseEinnahme = (x, was, objekt, art = null) => {
     const e = { name: name(x.name), ab: optMonat(x.ab, `${was}, von`), bis: optMonat(x.bis, `${was}, bis`), betrag: zahl(x.betrag, `${was}, Betrag`, 0, 1e7),
-      steigerung: leer(x.steigerung) ? null : zahl(x.steigerung, `${was}, Steigerung`, -10, 20), objekt, person: leer(x.person) ? null : Number(x.person) };
+      steigerung: leer(x.steigerung) ? null : zahl(x.steigerung, `${was}, Steigerung`, -10, 20), objekt, person: leer(x.person) ? null : Number(x.person), ...(art ? { art } : {}) };
     if (!e.name) fehler.push(`${was}: Name fehlt.`);
     if (e.ab !== null && e.bis !== null && e.bis < e.ab) fehler.push(`${was}: „bis“ liegt vor „von“.`);
     return e;
   };
   const roheWerte = [];
   liste(f.immobilien).filter((x) => !(leer(x.name) && leer(x.wert))).forEach((x, i) => roheWerte.push(["immobilie", x, `Immobilie „${name(x.name) || i + 1}“`]));
-  liste(f.auszahlungen).filter((x) => !(leer(x.name) && leer(x.wert) && leer(x.verkauf) && leer(x.auszahlung))).forEach((x, i) => roheWerte.push(["auszahlung", x, `Auszahlung „${name(x.name) || i + 1}“`]));
-  liste(f.werte).filter((x) => !(leer(x.name) && leer(x.wert))).forEach((x, i) => roheWerte.push(["wert", x, `Weiterer Wert „${name(x.name) || i + 1}“`]));
+  // Versicherungen: mit Auszahlung ein Wert, der zu seinem Monat ausgezahlt wird (samt Beitrag bis dahin); ohne Auszahlung nur der Beitrag
+  const hatAuszahlung = (x) => !leer(x.verkauf) || !leer(x.auszahlung) || !leer(x.wert) || !leer(x.tilgt) || !leer(x.kosten) || liste(x.ziele).some((t) => !(leer(t?.klasse) && leer(t?.anteil)));
+  liste(f.versicherungen).filter((x) => !(leer(x.name) && leer(x.beitrag) && leer(x.beitragBis) && !hatAuszahlung(x))).forEach((x, i) => {
+    const was = `Versicherung „${name(x.name) || i + 1}“`;
+    if (hatAuszahlung(x)) { roheWerte.push(["auszahlung", x, was]); return; }
+    const a = { name: name(x.name), betrag: leer(x.beitrag) ? null : zahl(x.beitrag, `${was}, Beitrag`, 0, 1e6), bis: optMonat(x.beitragBis, `${was}, Beitrag bis`), objekt: null, art: "versicherung" };
+    if (!a.name) fehler.push(`${was}: Name fehlt.`);
+    if (leer(x.beitrag)) fehler.push(`${was}: Beitrag oder Auszahlung eintragen.`);
+    ausgaben.push(a);
+  });
+  liste(f.werte).filter((x) => !(leer(x.name) && leer(x.wert))).forEach((x, i) => roheWerte.push(["wert", x, `Sonstiger Wert „${name(x.name) || i + 1}“`]));
   for (const [, x] of roheWerte) if (!leer(x.id)) ids.add(String(x.id).trim()); // vorhandene Kennungen zuerst, damit neue nicht kollidieren
   for (const x of liste(f.kredite)) if (!leer(x.id)) ids.add(String(x.id).trim());
   for (const x of liste(f.immobilien)) for (const k of liste(x.kredite)) if (!leer(k.id)) ids.add(String(k.id).trim());
@@ -266,7 +327,10 @@ export function planAusForm(f, heute, alt = null) {
     if (art === "auszahlung") {
       if (leer(x.verkauf)) fehler.push(`${was}: Der Monat der Auszahlung fehlt.`);
       if (!leer(x.auszahlung)) w.auszahlung = zahl(x.auszahlung, `${was}, erwartete Auszahlung`, 0, 1e9);
+      if (!(w.auszahlung > 0) && w.auszahlung !== null && !(w.wert > 0) && w.wert !== null) fehler.push(`${was}: Erwartete Auszahlung oder Wert heute eintragen.`);
       if (!leer(x.tilgt)) { w.tilgt = String(x.tilgt); w.zwischenRoh = { zins: x.zins, tilgung: x.tilgung, was }; }
+      if (!leer(x.beitrag)) ausgaben.push({ name: w.name, betrag: zahl(x.beitrag, `${was}, Beitrag`, 0, 1e6), bis: optMonat(x.beitragBis, `${was}, Beitrag bis`), objekt: id, art: "versicherung" });
+      else if (!leer(x.beitragBis)) fehler.push(`${was}: „Beitrag bis“ ohne Beitrag.`);
     }
     if (art === "immobilie") {
       liste(x.mieten).filter((m) => !(leer(m.name) && leer(m.betrag))).forEach((m, k) => einnahmen.push(leseEinnahme({ ...m, name: leer(m.name) ? "Miete" : m.name }, `${was}, Miete ${k + 1}`, id)));
@@ -274,7 +338,7 @@ export function planAusForm(f, heute, alt = null) {
     }
     werte.push(w);
   }
-  // freie Kredite und Einnahmen lassen sich einer Immobilie zuordnen; nach dem Speichern stehen sie in deren Karte
+  // freie Kredite und Einkünfte lassen sich einer Immobilie zuordnen; nach dem Speichern stehen sie in deren Karte
   const immoIds = new Set(werte.filter((w) => w.art === "immobilie").map((w) => w.id));
   const zuImmo = (x) => (immoIds.has(String(x.objekt ?? "")) ? String(x.objekt) : null);
   liste(f.kredite).filter((k) => !leerKredit(k)).forEach((k, n) => kreditRoh.push([k, `Kredit „${name(k.name) || n + 1}“`, zuImmo(k)]));
@@ -299,27 +363,28 @@ export function planAusForm(f, heute, alt = null) {
     }
   }
   const mehrfach = werte.filter((w) => w.tilgt).map((w) => w.tilgt);
-  if (new Set(mehrfach).size !== mehrfach.length) fehler.push("Auszahlungen: Ein Kredit kann nur von einer Auszahlung getilgt werden.");
+  if (new Set(mehrfach).size !== mehrfach.length) fehler.push("Versicherungen: Ein Kredit kann nur von einer Auszahlung getilgt werden.");
 
-  // Laufendes
-  liste(f.einnahmen).filter((x) => !(leer(x.name) && leer(x.betrag))).forEach((x, i) => einnahmen.push(leseEinnahme(x, `Einnahme „${name(x.name) || i + 1}“`, zuImmo(x))));
+  // Einkünfte, Renten, Ziele, Ausgaben
+  liste(f.einnahmen).filter((x) => !(leer(x.name) && leer(x.betrag))).forEach((x, i) => einnahmen.push(leseEinnahme(x, `Einkunft „${name(x.name) || i + 1}“`, zuImmo(x), zuImmo(x) ? null : "einkunft")));
+  liste(f.renten).filter((x) => !(leer(x.name) && leer(x.betrag))).forEach((x, i) => einnahmen.push(leseEinnahme(x, `Rente „${name(x.name) || i + 1}“`, null, "rente")));
   for (const e of einnahmen) if (e.person !== null && !(Number.isInteger(e.person) && e.person >= 0 && e.person < personen.length)) e.person = null;
-  const phasen = liste(f.phasen).filter((x) => !(leer(x.ab) && leer(x.betrag))).map((x, i) => ({ ab: optMonat(x.ab, `Bedarf, Zeile ${i + 1}, ab Monat`), betrag: zahl(x.betrag, `Bedarf, Zeile ${i + 1}, Betrag`, 0, 1e7) }));
+  const phasen = liste(f.phasen).filter((x) => !(leer(x.ab) && leer(x.betrag))).map((x, i) => ({ ab: optMonat(x.ab, `Ziele, Stufe ${i + 1}, ab`), betrag: zahl(x.betrag, `Ziele, Stufe ${i + 1}, Betrag`, 0, 1e7) }));
   const abs = phasen.map((x) => x.ab ?? "");
-  if (new Set(abs).size !== abs.length) fehler.push("Bedarf: Jeder Monat darf nur einmal vorkommen (eine Zeile ohne Monat gilt ab sofort).");
-  const ausgaben = liste(f.ausgaben).filter((x) => !(leer(x.name) && leer(x.betrag) && leer(x.bis))).map((x, i) => {
+  if (new Set(abs).size !== abs.length) fehler.push("Ziele: Jeder Monat darf nur einmal vorkommen (eine Stufe ohne Monat gilt ab sofort).");
+  liste(f.ausgaben).filter((x) => !(leer(x.name) && leer(x.betrag) && leer(x.bis))).forEach((x, i) => {
     const was = `Feste Ausgabe „${name(x.name) || i + 1}“`;
-    const a = { name: name(x.name), betrag: zahl(x.betrag, `${was}, Betrag`, 0, 1e6), bis: optMonat(x.bis, `${was}, bis`), objekt: null };
+    const a = { name: name(x.name), betrag: zahl(x.betrag, `${was}, Betrag`, 0, 1e6), bis: optMonat(x.bis, `${was}, bis`), objekt: null, art: "ausgabe" };
     if (!a.name) fehler.push(`Feste Ausgabe, Zeile ${i + 1}: Name fehlt.`);
-    return a;
+    ausgaben.push(a);
   });
 
   // Ereignisse
   const einmal = liste(f.einmal).filter((x) => !(leer(x.name) && leer(x.am) && leer(x.betrag))).map((x, i) => {
-    const was = `Einmalige Zahlung „${name(x.name) || i + 1}“`;
+    const was = `Einmalige ${x.art === "abfluss" ? "Ausgabe" : "Einnahme"} „${name(x.name) || i + 1}“`;
     const b = zahl(x.betrag, `${was}, Betrag`, 0, 1e9);
     const e = { name: name(x.name), am: monat(x.am, `${was}, Monat`), betrag: b === null ? null : x.art === "abfluss" ? -b : b };
-    if (!e.name) fehler.push(`Einmalige Zahlung, Zeile ${i + 1}: Name fehlt.`);
+    if (!e.name) fehler.push(`${was}: Name fehlt.`);
     if (b === 0) fehler.push(`${was}: Betrag fehlt.`);
     if (x.art !== "abfluss") { const ziele = leseZiele(x.ziele, was, ZAHLUNG); if (ziele.length) e.ziele = ziele; }
     return e;
@@ -339,10 +404,10 @@ export function planAusForm(f, heute, alt = null) {
   let korrektur = null;
   const k = f.korrektur ?? {};
   if (!(leer(k.ab) && leer(k.bis) && leer(k.betrag))) {
-    const iso = /^\d{4}-\d{2}-\d{2}$/;
-    if (!iso.test(k.ab ?? "") || !iso.test(k.bis ?? "")) fehler.push("Korrektur: „von“ und „bis“ als Datum angeben, oder alle drei Felder leeren.");
-    else if (k.bis < k.ab) fehler.push("Korrektur: „bis“ liegt vor „von“.");
-    korrektur = { ab: k.ab, bis: k.bis, betrag: zahl(k.betrag, "Korrektur, Entnahmen", 0, 1e9) };
+    const ab = leseTag(k.ab), bis = leseTag(k.bis);
+    if (ab === null || bis === null) fehler.push("Konten und Depots, Korrektur: „von“ und „bis“ als Datum, zum Beispiel 01.01.2026, oder alle drei Felder leeren.");
+    else if (bis < ab) fehler.push("Konten und Depots, Korrektur: „bis“ liegt vor „von“.");
+    korrektur = { ab, bis, betrag: zahl(k.betrag, "Konten und Depots, Korrektur, Entnahmen", 0, 1e9) };
   }
   const klassen = {};
   for (const [isin, kl] of Object.entries(f.klassen ?? {})) if (KLASSEN.includes(kl) && kl !== KLASSEN[0]) klassen[isin] = kl;
@@ -350,7 +415,7 @@ export function planAusForm(f, heute, alt = null) {
   for (const [key, text] of Object.entries(f.namen ?? {})) if (!leer(text)) namen[key] = name(text);
 
   const plan = {
-    v: 2, beginn: f.startNeu === "ja" ? jetzt : alt?.beginn ?? jetzt, personen, ende, reihenfolge: f.reihenfolge === "anteilig" ? "anteilig" : "konten_zuerst",
+    v: 2, ordnung: 2, beginn: f.startNeu === "ja" ? jetzt : alt?.beginn ?? jetzt, personen, ende, reihenfolge: f.reihenfolge === "anteilig" ? "anteilig" : "konten_zuerst",
     renditeAllgemein, renditen, schwankungen, inflation, ueberbrueckung, steuer, lueckenOk: f.lueckenOk === "ja",
     phasen: phasen.sort((a, b) => ((a.ab ?? "") < (b.ab ?? "") ? -1 : 1)), einnahmen, ausgaben, ausgabenImBedarf: f.ausgabenImBedarf !== "nein", einmal, schulden, werte,
     istRechnung: f.istRechnung === "netto" ? "netto" : "brutto", korrektur, klassen, namen, staende: f.startNeu === "ja" ? [] : alt?.staende ?? [],

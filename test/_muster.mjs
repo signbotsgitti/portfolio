@@ -4,12 +4,12 @@ import { readFileSync } from "node:fs";
 const basis = JSON.parse(readFileSync(new URL("./fixtures/stand-basis.json", import.meta.url), "utf8"));
 export const AKTIEN = "Aktien & Aktienfonds", ANLEIHEN = "Anleihen", IMMO = "Immobilien", KONTEN = "Konten (Liquidität)";
 export function musterPlan(aenderung = {}) {
-  return { v: 2, beginn: "2026-12", personen: [{ name: "Max", geburt: "1969-03" }, { name: "Erika", geburt: "1972-09" }], ende: "2066-12", reihenfolge: "konten_zuerst",
+  return { v: 2, ordnung: 2, beginn: "2026-12", personen: [{ name: "Max", geburt: "1969-03" }, { name: "Erika", geburt: "1972-09" }], ende: "2066-12", reihenfolge: "konten_zuerst",
     renditeAllgemein: 5, renditen: { aktien: 7, anleihen: 4, geldmarkt: 2.5, gold: 4, immobilien: 2.5, sonstiges: 0, konten: 0 }, schwankungen: {}, inflation: 2.5, ueberbrueckung: 5, steuer: 0, lueckenOk: false,
     phasen: [{ ab: null, betrag: 4200 }, { ab: "2038-04", betrag: 3600 }],
     einnahmen: [{ name: "Miete Haus", ab: null, bis: null, betrag: 1250, steigerung: null, objekt: "w1", person: null }, { name: "Miete Wohnung", ab: null, bis: null, betrag: 780, steigerung: null, objekt: "w2", person: null },
-      { name: "Rente Max", ab: "2038-04", bis: null, betrag: 1900, steigerung: 1, objekt: null, person: 0 }, { name: "Rente Erika", ab: "2040-10", bis: null, betrag: 1175, steigerung: 1, objekt: null, person: 1 }],
-    ausgaben: [{ name: "Krankenversicherung", betrag: 640, bis: null, objekt: null }], ausgabenImBedarf: false,
+      { name: "Rente Max", ab: "2038-04", bis: null, betrag: 1900, steigerung: 1, objekt: null, person: 0, art: "rente" }, { name: "Rente Erika", ab: "2040-10", bis: null, betrag: 1175, steigerung: 1, objekt: null, person: 1, art: "rente" }],
+    ausgaben: [{ name: "Krankenversicherung", betrag: 640, bis: null, objekt: null, art: "versicherung" }], ausgabenImBedarf: false,
     einmal: [{ name: "Dach", am: "2029-05", betrag: -26000 }, { name: "Erbe", am: "2034-03", betrag: 40000, ziele: [{ klasse: AKTIEN, anteil: 100 }] }],
     schulden: [{ id: "k1", name: "Darlehen Haus", heute: 140000, stand: "2026-12", ende: "2032-03", restAmEnde: 96000, rate: 910, objekt: "w1", anschluss: { zins: 4.2, tilgung: 2 } },
       { id: "k2", name: "Darlehen Wohnung", heute: 64000, stand: "2026-12", ende: "2037-06", restAmEnde: 64000, rate: 150, objekt: "w2" }],

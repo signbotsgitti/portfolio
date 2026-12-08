@@ -6,9 +6,9 @@ import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encr
 import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, eur, fehlbetrag, monatJahr as monatText } from "./lib/stand.js";
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, gleich, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
-import { htmlEinstellungen, htmlAktion, htmlThemen, zeigeThema, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
+import { htmlEinstellungen, htmlUnten, zeigeThema, themaVon, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -32,7 +32,7 @@ const S = {
   meldung: null, sperrText: null, gemerkt: true,
   tab: "ueberblick", vorher: "ueberblick", alleJahre: false, kaufkraft: true,
   planSicht: "klassen", planZeile: 0,     // Zeichnung im Plan: Assetklassen oder Bandbreite; gewählter Zeitpunkt (Zeile der Jahresrechnung)
-  thema: "start",                         // Thema der Einstellungen (Leiste unten)
+  thema: "haushalt",                      // Thema der Einstellungen (Kacheln unten)
   form: null,                             // Formular der Einstellungen, solange die Seite offen ist
 };
 S.tab = ABTEILUNGEN.some((a) => a.id === LS.get("tab")) ? LS.get("tab") : "ueberblick";
@@ -198,18 +198,27 @@ function ungespeichert() {
 }
 /** Wirkung der Eingaben zeigen und die Knöpfe passend schalten; das Formular selbst bleibt unangetastet. */
 function aktualisiereAktion() {
-  const leiste = $("[data-aktion]");
-  if (!leiste || !S.form) return;
+  const unten = $("[data-unten]");
+  if (!unten || !S.form) { passeUntenAn(); return; }
   zeigeAbhaengiges($("#app"));
-  const wirkung = $("[data-wirkung]", leiste), sp = $('[data-akt="speichern"]', leiste), vw = $('[data-akt="verwerfen"]', leiste);
+  const wirkung = $("[data-wirkung]", unten), sp = $('[data-akt="speichern"]', unten), vw = $('[data-akt="verwerfen"]', unten);
   const { plan, fehler } = planAusForm(S.form, planTag(), basisPlan());
   const dirty = fehler.length > 0 || !gleich(plan, basisPlan()) || S.form.startNeu === "ja";
   vw.disabled = !dirty; sp.disabled = (!dirty && !S.planAlt) || fehler.length > 0; // ein umgerechneter Plan lässt sich auch unverändert speichern
   wirkung.classList.toggle("fehler", fehler.length > 0);
-  if (fehler.length) { wirkung.textContent = fehler[0] + (fehler.length > 1 ? ` (und ${fehler.length - 1} weitere)` : ""); return; }
-  const r = ergebnis(wirksam(S.stand, plan));
-  wirkung.textContent = (r.aufgebrauchtAb ? `Vermögen aufgebraucht ${monatText(r.aufgebrauchtAb)}` : r.lueckeAb ? `Lücke ab ${monatText(r.lueckeAb)}, es fehlen bis zu ${eur(fehlbetrag(r.luecken[0]))}` : `Reicht ohne Lücke bis ${monatText(r.ende)}`)
-    + `; ohne Lücke möglich wären ${eur(r.nachhaltigMonat)} Bedarf im Monat.` + (dirty ? " Noch nicht gespeichert." : "");
+  if (fehler.length) wirkung.textContent = fehler[0] + (fehler.length > 1 ? ` (und ${fehler.length - 1} weitere)` : "");
+  else {
+    const r = ergebnis(wirksam(S.stand, plan));
+    wirkung.textContent = (dirty ? "Noch nicht gespeichert. " : "")
+      + (r.aufgebrauchtAb ? `Vermögen aufgebraucht ${monatText(r.aufgebrauchtAb)}.` : r.lueckeAb ? `Lücke ab ${monatText(r.lueckeAb)}.` : `Reicht ohne Lücke bis ${monatText(r.ende)}.`);
+  }
+  passeUntenAn();
+}
+/** Der untere Teil steht fest über der Seite; die Seite hält unten so viel Platz frei, wie er hoch ist. */
+function passeUntenAn() {
+  const unten = $("[data-unten]");
+  if (unten) document.documentElement.style.setProperty("--unten-h", `${unten.offsetHeight}px`);
+  else document.documentElement.style.removeProperty("--unten-h");
 }
 async function speichern() {
   if (beschaeftigt || !S.form) return;
@@ -232,7 +241,10 @@ async function speichern() {
     else toast(fehlertext(err));
   } finally { setBeschaeftigt(false); }
 }
-/** Eine gerechnete Variante des Plans in die Einstellungen eintragen: dort ansehen, ändern, speichern oder verwerfen. */
+/**
+ * Eine gerechnete Variante des Plans in die Einstellungen eintragen: dort ansehen, ändern, speichern oder verwerfen.
+ * thema: Thema, das gezeigt wird; mit id stattdessen das Thema, in dem die Karte dieses Objekts steht.
+ */
 function uebernimmVariante(plan, thema, was, id = null) {
   if (S.tab !== "einstellungen") S.vorher = S.tab;
   S.tab = "einstellungen"; S.thema = thema; S.form = formAusPlan(plan);
@@ -240,10 +252,19 @@ function uebernimmVariante(plan, thema, was, id = null) {
   if (id !== null) zeigeObjekt(id);
   toast(`Eingetragen: ${was}. Gültig mit „Speichern“.`);
 }
-/** Karte eines Objekts in den Einstellungen in die Mitte holen. */
+/** Karte eines Objekts in den Einstellungen zeigen: ihr Thema öffnen und sie in die Mitte holen. */
 function zeigeObjekt(id) {
-  const feld = [...document.querySelectorAll('[data-f$="|id"]')].find((x) => x.value === id)?.closest(".karte")?.querySelector('[data-f$="|verkauf"]');
-  if (feld) { feld.scrollIntoView({ block: "center" }); feld.focus({ preventScroll: true }); }
+  const app = $("#app"), thema = themaVon(app, id);
+  if (!thema) return;
+  if (thema !== S.thema) { S.thema = thema; zeigeThema(app, thema); }
+  const karte = [...app.querySelectorAll('[data-f$="|id"]')].find((x) => x.value === id)?.closest(".karte");
+  const feld = karte?.querySelector('[data-fm$="|verkauf"]') ?? karte;
+  if (feld) { feld.scrollIntoView({ block: "center" }); if (feld !== karte) feld.focus({ preventScroll: true }); }
+}
+/** Erstes Objekt, dessen Verkauf oder Auszahlung eine Variante gegenüber dem geltenden Plan ändert (für den Sprung zur Karte). */
+function geaendertesObjekt(plan) {
+  const bisher = new Map((basisPlan()?.werte ?? []).map((w) => [w.id, w.verkauf ?? null]));
+  return (plan.werte ?? []).find((w) => bisher.has(w.id) && bisher.get(w.id) !== (w.verkauf ?? null))?.id ?? null;
 }
 function oeffneEinstellungen() {
   if (S.tab === "einstellungen") { if (ungespeichert()) { toast("Erst speichern oder verwerfen."); return; } S.tab = S.vorher; S.form = null; }
@@ -291,18 +312,19 @@ function starteZufall() {
 // ---------- Darstellung ----------
 function render() {
   const app = $("#app");
-  document.body.classList.remove("mit-leiste", "mit-aktion");
+  document.body.classList.remove("mit-leiste", "mit-unten");
   if (S.phase === "start") { app.innerHTML = ""; return; }
   if (S.phase === "gesperrt") { app.innerHTML = htmlSchloss(); $("#kennwort")?.focus({ preventScroll: true }); return; }
   const fehler = S.stand ? pruefe(S.stand) : null;
   const brauchbar = S.phase === "bereit" && S.stand && !fehler;
   if (S.tab === "einstellungen") {
     const mitForm = brauchbar && S.form;
-    document.body.classList.toggle("mit-leiste", brauchbar);
-    document.body.classList.toggle("mit-aktion", Boolean(mitForm));
+    document.body.classList.toggle("mit-leiste", Boolean(brauchbar && !mitForm));
+    document.body.classList.toggle("mit-unten", Boolean(mitForm));
     app.innerHTML = htmlKopf() + `<main class="seite seite-einstellungen">${htmlEinstellungen(mitForm ? S.stand : null, S.form, geraetInfo(), S.thema)}</main>`
-      + (mitForm ? htmlAktion() + htmlThemen(S.thema) : brauchbar ? htmlLeiste() : "");
+      + (mitForm ? htmlUnten(S.thema, true) : brauchbar ? htmlLeiste() : "");
     aktualisiereAktion();
+    beobachteUnten();
     return;
   }
   if (!brauchbar) { app.innerHTML = htmlKopf() + (fehler ? `<p class="hinweis fehler">${esc(fehler)}</p>` : htmlLeer()); return; }
@@ -313,6 +335,13 @@ function render() {
   app.innerHTML = htmlKopf() + `<main class="seite seite-${S.tab}">${inhalt}
     <p class="fuss">Rechnung mit den Annahmen aus den Einstellungen, keine Prognose und keine Anlageberatung.</p></main>` + htmlLeiste();
   zeichne();
+}
+/** Ändert der untere Teil seine Höhe (etwa durch eine längere Meldung), zieht der freie Platz der Seite mit. */
+const untenBeobachter = typeof ResizeObserver === "function" ? new ResizeObserver(passeUntenAn) : null;
+function beobachteUnten() {
+  untenBeobachter?.disconnect();
+  const unten = $("[data-unten]");
+  if (unten) untenBeobachter?.observe(unten);
 }
 function zeichne() {
   if (S.phase !== "bereit" || !S.wirk || pruefe(S.stand) || S.tab === "einstellungen") return;
@@ -449,18 +478,17 @@ document.addEventListener("click", async (e) => {
   else if (akt === "plan-sicht") { const y = window.scrollY; S.planSicht = S.planSicht === "band" ? "klassen" : "band"; render(); window.scrollTo(0, y); }
   else if (akt === "objekt-aendern") {
     // vom Plan direkt zur Karte dieses Objekts in den Einstellungen
-    S.thema = "bestand";
-    if (S.tab !== "einstellungen") oeffneEinstellungen(); else zeigeThema($("#app"), "bestand");
+    if (S.tab !== "einstellungen") oeffneEinstellungen();
     zeigeObjekt(el.dataset.id);
   }
   else if (akt === "weg") {
     // ein Weg, die Lücke zu schließen: mit dem geänderten Plan in die Einstellungen
     const w = S.wirk ? wegeZurLuecke(S.wirk)[Number(el.dataset.weg)] : null;
-    if (w) uebernimmVariante(w.plan, w.art === "senken" ? "laufendes" : w.art === "ueberbruecken" ? "annahmen" : "bestand", w.titel, w.id ?? null);
+    if (w) uebernimmVariante(w.plan, w.art === "senken" || w.art === "ueberbruecken" ? "ziele" : "immobilien", w.titel, w.id ?? null);
   }
   else if (akt === "vorschlag") {
     const v = zufall()?.vorschlaege?.liste[Number(el.dataset.nr)];
-    if (v) uebernimmVariante(v.plan, v.art === "bruecke" ? "annahmen" : "bestand", v.art === "bruecke" ? "Lücken werden überbrückt" : `${v.schritte.length} ${v.schritte.length === 1 ? "Änderung" : "Änderungen"}`);
+    if (v) uebernimmVariante(v.plan, v.art === "verkauf" ? "immobilien" : "ziele", v.art === "bruecke" ? "Lücken werden überbrückt" : `${v.schritte.length} ${v.schritte.length === 1 ? "Änderung" : "Änderungen"}`, v.art === "verkauf" ? geaendertesObjekt(v.plan) : null);
   }
   else if (akt === "kaufkraft") { const y = window.scrollY; S.kaufkraft = !S.kaufkraft; render(); window.scrollTo(0, y); }
   else if (akt === "einstellungen") oeffneEinstellungen();

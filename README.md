@@ -9,15 +9,19 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 1.0 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 1.1 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
-  - **Eingabe in fünf Themen:** Start (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn), Bestand,
-    Laufendes (Bedarf ohne Kreditraten, feste Ausgaben, Einnahmen), Ereignisse (einmalige Zahlungen), Annahmen
-    (Renditen mit Empfehlung, Inflation, Steuern auf Erträge, Zins für die Überbrückung, Schwankungen).
+  - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
+    Einkünfte, Ausgaben, Versicherungen (Beitrag und Auszahlung in einer Karte), Immobilien, Renten, Konten und Depots,
+    Sonstige Werte, Annahmen (Renditen mit Empfehlung, Inflation, Steuern auf Erträge, Zins für die Überbrückung,
+    Schwankungen) und Ziele (Betrag zum Leben ohne Kreditraten, Umgang mit Lücken). Die Themen stehen als Kacheln fest
+    am unteren Rand, darunter „Speichern“; oben rollt der Bereich mit den Feldern. Höchstens zwei Felder nebeneinander;
+    Monat und Jahr sind zwei Auswahlfelder (die Monatsauswahl der Browser hält sich auf dem iPhone nicht an das Raster).
   - **Je Objekt eine Karte:** Eine Immobilie trägt Wert, Mieten, Kredite (mit Anschlussfinanzierung und Ablösung) und
     den geplanten Verkauf. Beim Verkauf endet die Miete, die Kredite werden aus dem Erlös getilgt, der Rest fließt in
-    bis zu drei Assetklassen. Eine Auszahlung (z. B. Lebensversicherung) nennt Wert, Monat und erwartete Summe und den
-    Kredit, den sie tilgt; kommt sie nach dessen Vertragsende, fragt die App nach der Zwischenfinanzierung.
+    bis zu drei Assetklassen. Eine Versicherung nennt ihren Beitrag und, wenn sie etwas auszahlt, Wert, Monat und
+    erwartete Summe und den Kredit, den sie tilgt; der Beitrag endet mit der Auszahlung. Kommt die Auszahlung nach dem
+    Vertragsende des Kredits, fragt die App nach der Zwischenfinanzierung.
   - **Kein Geld verschwindet:** Deckt das flüssige Vermögen den Bedarf nicht, obwohl noch Werte da sind, meldet die
     App eine **Lücke** (Fehlbetrag, verzinst mitgeführt) und nennt vier Wege, sie zu schließen: einen geplanten Verkauf
     vorziehen, ein anderes Objekt verkaufen, überbrücken, den Bedarf senken. „Aufgebraucht“ ist das Vermögen erst, wenn
