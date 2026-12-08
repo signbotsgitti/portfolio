@@ -1,0 +1,574 @@
+{
+ "v": 1,
+ "erstellt": "2026-12-07T19:05:00",
+ "bankdaten": "2026-12-07T19:00:00",
+ "programm": "15 (2026-12-07)",
+ "heute": "2026-12-07",
+ "konten": [
+  {
+   "name": "Verrechnungskonto",
+   "bank": "Beispielbank",
+   "nr": "…0001",
+   "saldo": 25000,
+   "saldoDatum": "2026-12-07 18:00:00"
+  },
+  {
+   "name": "Tagesgeld",
+   "bank": "Beispielbank",
+   "nr": "…0002",
+   "saldo": 80000,
+   "saldoDatum": "2026-12-07 18:00:00"
+  },
+  {
+   "name": "Girokonto",
+   "bank": "Musterbank",
+   "nr": "…0003",
+   "saldo": 6400.5,
+   "saldoDatum": "2026-12-07 18:00:00"
+  }
+ ],
+ "depots": [
+  {
+   "name": "Depot Max",
+   "nr": "…0004",
+   "positionen": [
+    {
+     "isin": "XX0000000002",
+     "wkn": "MU0002",
+     "name": "Muster Europa-Aktienfonds",
+     "anzahl": 400,
+     "kurs": 61.4,
+     "wert": 24560,
+     "datum": "2026-12-07",
+     "einstand": 26400,
+     "klasse": "Aktien & Aktienfonds"
+    },
+    {
+     "isin": "XX0000000004",
+     "wkn": "MU0004",
+     "name": "Muster Geldmarktfonds",
+     "anzahl": 250,
+     "kurs": 104.12,
+     "wert": 26030,
+     "datum": "2026-12-07",
+     "einstand": null,
+     "klasse": "Geldmarkt & Tagesgeld"
+    },
+    {
+     "isin": "XX0000000003",
+     "wkn": "MU0003",
+     "name": "Muster Staatsanleihe 2,5% 2031",
+     "anzahl": 60000,
+     "kurs": 0.9915,
+     "wert": 59490,
+     "datum": "2026-12-07",
+     "einstand": 58800,
+     "klasse": "Anleihen"
+    },
+    {
+     "isin": "XX0000000001",
+     "wkn": "MU0001",
+     "name": "Muster Welt-Aktienfonds",
+     "anzahl": 1200,
+     "kurs": 110.25,
+     "wert": 132300,
+     "datum": "2026-12-07",
+     "einstand": 102600,
+     "klasse": "Aktien & Aktienfonds"
+    }
+   ]
+  },
+  {
+   "name": "Depot …0005",
+   "nr": "…0005",
+   "positionen": [
+    {
+     "isin": "XX0000000005",
+     "wkn": "MU0005",
+     "name": "Muster Gold-ETC",
+     "anzahl": 150,
+     "kurs": 78.333,
+     "wert": 11749.95,
+     "datum": "2026-12-04",
+     "einstand": null,
+     "klasse": "Gold & Rohstoffe"
+    },
+    {
+     "isin": "XX0000000006",
+     "wkn": "MU0006",
+     "name": "Muster Technik AG",
+     "anzahl": 35,
+     "kurs": 412.07,
+     "wert": 14422.45,
+     "datum": "2026-12-04",
+     "einstand": 8750,
+     "klasse": "Aktien & Aktienfonds"
+    },
+    {
+     "isin": "XX0000000001",
+     "wkn": "MU0001",
+     "name": "Muster Welt-Aktienfonds",
+     "anzahl": 300,
+     "kurs": 110.25,
+     "wert": 33075,
+     "datum": "2026-12-04",
+     "einstand": 29730,
+     "klasse": "Aktien & Aktienfonds"
+    }
+   ]
+  }
+ ],
+ "verlauf": [
+  {
+   "d": "2026-02-01",
+   "gesamt": 402000,
+   "depots": 295000,
+   "konten": 107000,
+   "netto": 0
+  },
+  {
+   "d": "2026-12-07",
+   "gesamt": 413027.9,
+   "depots": 301627.4,
+   "konten": 111400.5,
+   "netto": 17441.25
+  }
+ ],
+ "tage": [
+  {
+   "d": "2026-01-05",
+   "raus": 2400,
+   "rein": 0
+  },
+  {
+   "d": "2026-02-03",
+   "raus": 3150.75,
+   "rein": 0
+  },
+  {
+   "d": "2026-03-15",
+   "raus": 1800.4,
+   "rein": 0
+  },
+  {
+   "d": "2026-05-20",
+   "raus": 7200,
+   "rein": 0
+  },
+  {
+   "d": "2026-07-01",
+   "raus": 0,
+   "rein": 3000
+  },
+  {
+   "d": "2026-08-14",
+   "raus": 950,
+   "rein": 0
+  },
+  {
+   "d": "2026-10-06",
+   "raus": 4100,
+   "rein": 0
+  },
+  {
+   "d": "2026-11-18",
+   "raus": 2600.1,
+   "rein": 0
+  },
+  {
+   "d": "2026-12-01",
+   "raus": 640,
+   "rein": 0
+  }
+ ],
+ "zaehlung": {
+  "buchungen": 9,
+  "dubletten": 1,
+  "umbuchungen": 2
+ },
+ "plan": {
+  "geburtsjahr": 1970,
+  "bisAlter": 90,
+  "reihenfolge": "konten_zuerst",
+  "renditeAllgemein": 4,
+  "renditen": {
+   "aktien": 4,
+   "anleihen": 4,
+   "geldmarkt": 4,
+   "gold": 4,
+   "immobilien": 4,
+   "sonstiges": 4,
+   "konten": 4
+  },
+  "phasen": [
+   {
+    "ab": 50,
+    "betrag": 2500
+   }
+  ],
+  "einnahmen": [],
+  "werte": [],
+  "istRechnung": "netto",
+  "korrektur": null
+ },
+ "ergebnis": {
+  "gesamt": 413027.9,
+  "depots": 301627.4,
+  "konten": 111400.5,
+  "weitere": 0,
+  "alter": 56,
+  "bedarfMonat": 2500,
+  "einnahmenMonat": 0,
+  "planPortfolioMonat": 2500,
+  "istPortfolioMonat": 1792.04,
+  "istRechnung": "netto",
+  "istSeit": "2026-01-05",
+  "istMonate": 11.0719,
+  "abfluss": 22841.25,
+  "zufluss": 3000,
+  "korrektur": null,
+  "einstand": 226280,
+  "wertMitEinstand": 263847.45,
+  "renditeGewichtet": 0.04,
+  "reichtBis": 76,
+  "kontenLeerMit": 61,
+  "bisAlter": 90,
+  "nachhaltigMonat": 1836.04,
+  "erste12": {
+   "rendite": 15975.01,
+   "bedarf": 30000,
+   "einnahmen": 0,
+   "ausPortfolio": 30000
+  },
+  "verlaufSeit": "2026-02-01",
+  "verlaufTage": 309,
+  "twr": 0.070819,
+  "ertragSeitStart": 28469.15,
+  "nettoEntnahmenVerlauf": 17441.25,
+  "klassen": {
+   "Aktien & Aktienfonds": 204357.45,
+   "Geldmarkt & Tagesgeld": 26030,
+   "Anleihen": 59490,
+   "Gold & Rohstoffe": 11749.95,
+   "Konten (Liquidität)": 111400.5
+  },
+  "jahre": [
+   [
+    56,
+    413027.9,
+    0,
+    0,
+    413027.9,
+    0,
+    0
+   ],
+   [
+    57,
+    399002.91,
+    15975.01,
+    30000,
+    383027.9,
+    0,
+    30000
+   ],
+   [
+    58,
+    384416.92,
+    15414.01,
+    30000,
+    353027.9,
+    0,
+    30000
+   ],
+   [
+    59,
+    369247.49,
+    14830.57,
+    30000,
+    323027.9,
+    0,
+    30000
+   ],
+   [
+    60,
+    353471.29,
+    14223.79,
+    30000,
+    293027.9,
+    0,
+    30000
+   ],
+   [
+    61,
+    337064.03,
+    13592.75,
+    30000,
+    263027.9,
+    0,
+    30000
+   ],
+   [
+    62,
+    320000.49,
+    12936.46,
+    30000,
+    233027.9,
+    0,
+    30000
+   ],
+   [
+    63,
+    302254.4,
+    12253.91,
+    30000,
+    203027.9,
+    0,
+    30000
+   ],
+   [
+    64,
+    283798.48,
+    11544.07,
+    30000,
+    173027.9,
+    0,
+    30000
+   ],
+   [
+    65,
+    264604.31,
+    10805.83,
+    30000,
+    143027.9,
+    0,
+    30000
+   ],
+   [
+    66,
+    244642.38,
+    10038.07,
+    30000,
+    113027.9,
+    0,
+    30000
+   ],
+   [
+    67,
+    223881.97,
+    9239.59,
+    30000,
+    83027.9,
+    0,
+    30000
+   ],
+   [
+    68,
+    202291.14,
+    8409.17,
+    30000,
+    53027.9,
+    0,
+    30000
+   ],
+   [
+    69,
+    179836.68,
+    7545.54,
+    30000,
+    23027.9,
+    0,
+    30000
+   ],
+   [
+    70,
+    156484.04,
+    6647.36,
+    30000,
+    0,
+    0,
+    30000
+   ],
+   [
+    71,
+    132197.3,
+    5713.26,
+    30000,
+    0,
+    0,
+    30000
+   ],
+   [
+    72,
+    106939.08,
+    4741.79,
+    30000,
+    0,
+    0,
+    30000
+   ],
+   [
+    73,
+    80670.54,
+    3731.46,
+    30000,
+    0,
+    0,
+    30000
+   ],
+   [
+    74,
+    53351.26,
+    2680.72,
+    30000,
+    0,
+    0,
+    30000
+   ],
+   [
+    75,
+    24939.2,
+    1587.95,
+    30000,
+    0,
+    0,
+    30000
+   ],
+   [
+    76,
+    0,
+    458.35,
+    25397.55,
+    0,
+    0,
+    25397.55
+   ],
+   [
+    77,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    78,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    79,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    80,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    81,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    82,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    83,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    84,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    85,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    86,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    87,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    88,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    89,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    90,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
+  ],
+  "verkaeufe": []
+ }
+}

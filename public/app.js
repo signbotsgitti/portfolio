@@ -1,0 +1,532 @@
+// Portfolio – Steuerung. Schlüssel und Verschlüsselung: lib/crypto.js. Rechnung: lib/rechnung.js. Einstellungen: lib/plan.js.
+// Zwei Fächer in der Datenbank, beide verschlüsselt: „stand“ (Bankdaten, schreibt das Surface-Programm) und
+// „plan“ (Einstellungen, schreibt die App). Lesbar wird beides erst hier auf dem Gerät.
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encrypt, decrypt, toB64, fromB64, KENNWORT_LEN } from "./lib/crypto.js";
+import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, eur, fehlbetrag, monatJahr as monatText } from "./lib/stand.js";
+import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, gleich, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
+import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
+import { htmlEinstellungen, htmlAktion, htmlThemen, zeigeThema, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
+
+const VERSION = "1.0.0";
+const RPC_TIMEOUT_MS = 20000;
+const VERALTET_AB_TAGEN = 3;
+
+// Alle Apps unter derselben Adresse (…github.io) teilen sich im Browser einen Speicher: deshalb ein eigener Präfix.
+const P = "portfolio:";
+const LS = {
+  get(k, d = null) { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(P + k, JSON.stringify(v)); return true; } catch { return false; } },
+  del(k) { try { localStorage.removeItem(P + k); } catch { /* egal */ } },
+};
+const $ = (sel, root = document) => root.querySelector(sel);
+
+const S = {
+  phase: "start",   // start | gesperrt | bereit | leer
+  keys: null,       // { aes, token }
+  stand: null, rev: 0, updatedAt: null,   // Bankdaten vom Surface
+  plan: null, planRev: 0,                 // Einstellungen der App (null: noch keine, dann gilt der Plan im Stand)
+  planAlt: false,                         // der Plan stammt aus der vorigen Fassung und ist nur umgerechnet, noch nicht neu gespeichert
+  wirk: null,                             // Stand mit angewendeten Einstellungen; damit wird gerechnet und angezeigt
+  online: navigator.onLine,
+  meldung: null, sperrText: null, gemerkt: true,
+  tab: "ueberblick", vorher: "ueberblick", alleJahre: false, kaufkraft: true,
+  planSicht: "klassen", planZeile: 0,     // Zeichnung im Plan: Assetklassen oder Bandbreite; gewählter Zeitpunkt (Zeile der Jahresrechnung)
+  thema: "start",                         // Thema der Einstellungen (Leiste unten)
+  form: null,                             // Formular der Einstellungen, solange die Seite offen ist
+};
+S.tab = ABTEILUNGEN.some((a) => a.id === LS.get("tab")) ? LS.get("tab") : "ueberblick";
+
+/** Heutiges Datum in Europe/Berlin als "YYYY-MM-DD". */
+function heute() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+function ortszeit(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
+}
+
+// ---------- Datenbank ----------
+async function rpc(fn, params = {}) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), RPC_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` },
+      body: JSON.stringify(params),
+      signal: ctl.signal,
+      cache: "no-store",
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const e = new Error(body.message ?? `Fehler ${res.status}`);
+      e.status = res.status; e.code = body.code;
+      throw e;
+    }
+    return body;
+  } finally { clearTimeout(timer); }
+}
+const istNetzfehler = (err) => !err.status && err.name !== "OperationError" && !(err instanceof SyntaxError);
+function fehlertext(err) {
+  if (err.name === "OperationError" || err instanceof SyntaxError) return "Die Daten lassen sich mit diesem Kennwort nicht lesen.";
+  if (istNetzfehler(err)) return "Keine Verbindung. Netz prüfen und noch einmal versuchen.";
+  if (err.code === "PGRST202" || err.code === "42501" || err.status === 404) return "Die Datenbank kennt die App noch nicht. In Supabase das Portfolio-SQL-Skript ausführen.";
+  if (err.status === 412) return "Die App ist noch nicht eingerichtet. Zuerst das Programm auf dem Surface starten.";
+  if (err.status === 401 || err.status === 403) return "Das Kennwort passt nicht.";
+  return err.message || "Unbekannter Fehler.";
+}
+
+// ---------- Datenstand und Einstellungen ----------
+/** Der Tag, ab dem gerechnet wird: der Stand der Bankdaten (ohne Datenstand der heutige Tag). */
+const planTag = () => String(S.stand?.heute ?? heute()).slice(0, 10);
+function setzeWirk() { S.wirk = S.stand && !pruefe(S.stand) ? wirksam(S.stand, S.plan) : S.stand; }
+
+/** Entschlüsselt eine Zeile {rev, updated_at, data} des Fachs „stand“ und übernimmt sie. */
+async function uebernimmStand(row, speichern) {
+  S.stand = JSON.parse(await decrypt(S.keys.aes, "stand", row.data));
+  S.rev = row.rev; S.updatedAt = row.updated_at; S.phase = "bereit";
+  if (speichern) LS.set("stand", { rev: row.rev, updated_at: row.updated_at, data: row.data });
+  setzeWirk();
+}
+async function uebernimmPlan(row, speichern) {
+  const roh = JSON.parse(await decrypt(S.keys.aes, "plan", row.data));
+  S.plan = ausSpeicher(roh, planTag()); S.planAlt = (roh?.v2 ?? roh)?.v !== 2;
+  S.planRev = row.rev;
+  if (speichern) LS.set("plan", { rev: row.rev, data: row.data });
+  setzeWirk();
+}
+/** Schreibt die Einstellungen. erwartet = bisherige Nummer des Fachs (0: noch leer); bei Abweichung Fehler 409. */
+async function schreibePlan(plan, erwartet) {
+  const data = await encrypt(S.keys.aes, "plan", JSON.stringify(fuerSpeicher(plan)));
+  const r = await rpc("pf_put", { p_token: S.keys.token, p_slot: "plan", p_data: data, p_rev: erwartet });
+  S.plan = plan; S.planRev = r.rev; S.planAlt = false;
+  LS.set("plan", { rev: r.rev, data });
+  setzeWirk();
+}
+
+async function holeStand(keys = S.keys) {
+  let r = await rpc("pf_get", { p_token: keys.token, p_slot: "stand", p_known_rev: S.stand ? S.rev : null });
+  // Gleiche Nummer, anderer Zeitpunkt: Die Ablage wurde neu eingerichtet. Dann den Stand vollständig holen.
+  if (r.unchanged && r.updated_at !== S.updatedAt) r = await rpc("pf_get", { p_token: keys.token, p_slot: "stand" });
+  return r;
+}
+/** Einstellungen holen; gibt es noch keine, entstehen sie einmalig aus dem Stand des Surface-Programms. */
+async function holePlan() {
+  const r = await rpc("pf_get", { p_token: S.keys.token, p_slot: "plan", p_known_rev: S.plan ? S.planRev : null });
+  if (r.unchanged) return false;
+  if (r.data) { await uebernimmPlan(r, true); return true; }
+  if (S.plan) { S.plan = null; S.planRev = 0; S.planAlt = false; LS.del("plan"); setzeWirk(); } // Ablage wurde zurückgesetzt
+  if (!S.stand || pruefe(S.stand)) return false;
+  try { await schreibePlan(ausStand(S.stand), 0); }
+  catch (err) { if (err.status !== 409) throw err; await uebernimmPlan(await rpc("pf_get", { p_token: S.keys.token, p_slot: "plan" }), true); }
+  return true;
+}
+
+let laufend = null; // laufendes Neuladen; weitere Aufrufe warten auf dasselbe Ergebnis
+function aktualisiere(manuell = false) {
+  if (!S.keys) return Promise.resolve();
+  laufend ??= lade(manuell).finally(() => { laufend = null; });
+  return laufend;
+}
+async function lade(manuell) {
+  try {
+    const r = await holeStand();
+    let neu = false;
+    if (r.data) { await uebernimmStand(r, true); neu = true; }
+    else if (!r.unchanged) S.phase = S.stand ? "bereit" : "leer";
+    const planNeu = await holePlan();
+    S.online = true; S.meldung = null;
+    if (planNeu && S.tab === "einstellungen" && !ungespeichert()) S.form = S.plan ? formAusPlan(S.plan) : null;
+    if (manuell) toast(neu ? "Neuer Stand geladen." : planNeu ? "Einstellungen neu geladen." : S.stand ? "Der Stand ist aktuell." : "Noch kein Datenstand vorhanden.");
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) { abmelden("Das gespeicherte Kennwort gilt nicht mehr. Bitte das aktuelle Kennwort eingeben."); return; }
+    if (istNetzfehler(err)) { S.online = false; if (manuell) toast("Keine Verbindung."); }
+    else S.meldung = fehlertext(err);
+  }
+  // Solange jemand in den Einstellungen tippt, bleibt die Seite stehen (sonst gingen Eingaben verloren).
+  if (S.tab === "einstellungen" && S.form && ungespeichert()) aktualisiereAktion(); else render();
+}
+
+function abmelden(text = null) {
+  LS.del("key"); LS.del("stand"); LS.del("plan");
+  Object.assign(S, { keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
+  if (S.tab === "einstellungen") S.tab = S.vorher;
+  schliesseBlatt();
+  render();
+}
+
+// ---------- Entsperren ----------
+let beschaeftigt = false;
+function setBeschaeftigt(on) { beschaeftigt = on; document.documentElement.classList.toggle("beschaeftigt", on); }
+
+async function entsperren(form) {
+  if (beschaeftigt) return;
+  const feld = $("#kennwort", form), meldung = $("[data-meldung]", form), knopf = $("button[type=submit]", form);
+  const kw = normalizeKennwort(feld.value);
+  if (!isKennwort(kw)) {
+    meldung.textContent = kw.length !== KENNWORT_LEN
+      ? `Das Kennwort hat ${KENNWORT_LEN} Zeichen, eingegeben sind ${kw.length}.`
+      : "Das Kennwort enthält ein Zeichen, das nicht vorkommt (zum Beispiel U).";
+    feld.focus();
+    return;
+  }
+  setBeschaeftigt(true); knopf.disabled = true; knopf.textContent = "Prüfe …"; meldung.textContent = "";
+  try {
+    const master = await masterFromKennwort(kw);
+    const keys = await keysFromMaster(master);
+    const r = await holeStand(keys);
+    S.keys = keys; S.sperrText = null; S.meldung = null; S.online = true;
+    S.gemerkt = LS.set("key", toB64(master));
+    if (r.data) await uebernimmStand(r, true); else S.phase = "leer";
+    try { await holePlan(); } catch (err) { if (!istNetzfehler(err)) S.meldung = fehlertext(err); }
+    render();
+  } catch (err) {
+    S.keys = null;
+    meldung.textContent = fehlertext(err);
+    knopf.disabled = false; knopf.textContent = "Entsperren";
+  } finally { setBeschaeftigt(false); }
+}
+
+// ---------- Einstellungen bearbeiten ----------
+const basisPlan = () => S.plan ?? (S.stand && !pruefe(S.stand) ? ausStand(S.stand) : null);
+function ungespeichert() {
+  if (!S.form || !basisPlan()) return false;
+  const { plan, fehler } = planAusForm(S.form, planTag(), basisPlan());
+  return fehler.length > 0 || !gleich(plan, basisPlan()) || S.form.startNeu === "ja";
+}
+/** Wirkung der Eingaben zeigen und die Knöpfe passend schalten; das Formular selbst bleibt unangetastet. */
+function aktualisiereAktion() {
+  const leiste = $("[data-aktion]");
+  if (!leiste || !S.form) return;
+  zeigeAbhaengiges($("#app"));
+  const wirkung = $("[data-wirkung]", leiste), sp = $('[data-akt="speichern"]', leiste), vw = $('[data-akt="verwerfen"]', leiste);
+  const { plan, fehler } = planAusForm(S.form, planTag(), basisPlan());
+  const dirty = fehler.length > 0 || !gleich(plan, basisPlan()) || S.form.startNeu === "ja";
+  vw.disabled = !dirty; sp.disabled = (!dirty && !S.planAlt) || fehler.length > 0; // ein umgerechneter Plan lässt sich auch unverändert speichern
+  wirkung.classList.toggle("fehler", fehler.length > 0);
+  if (fehler.length) { wirkung.textContent = fehler[0] + (fehler.length > 1 ? ` (und ${fehler.length - 1} weitere)` : ""); return; }
+  const r = ergebnis(wirksam(S.stand, plan));
+  wirkung.textContent = (r.aufgebrauchtAb ? `Vermögen aufgebraucht ${monatText(r.aufgebrauchtAb)}` : r.lueckeAb ? `Lücke ab ${monatText(r.lueckeAb)}, es fehlen bis zu ${eur(fehlbetrag(r.luecken[0]))}` : `Reicht ohne Lücke bis ${monatText(r.ende)}`)
+    + `; ohne Lücke möglich wären ${eur(r.nachhaltigMonat)} Bedarf im Monat.` + (dirty ? " Noch nicht gespeichert." : "");
+}
+async function speichern() {
+  if (beschaeftigt || !S.form) return;
+  S.form = leseForm($("#app"));
+  const { plan: gelesen, fehler } = planAusForm(S.form, planTag(), basisPlan());
+  if (fehler.length) { aktualisiereAktion(); return; }
+  const plan = mitStand(gelesen, ergebnis(wirksam(S.stand, gelesen))); // Planstand: was der Plan heute vorhersagt
+  if (!navigator.onLine) { toast("Offline. Speichern geht nur mit Verbindung."); return; }
+  setBeschaeftigt(true);
+  try {
+    await schreibePlan(plan, S.planRev);
+    S.form = formAusPlan(plan);
+    render(); toast("Gespeichert.");
+  } catch (err) {
+    if (err.status === 409) {
+      try { await uebernimmPlan(await rpc("pf_get", { p_token: S.keys.token, p_slot: "plan" }), true); } catch { /* beim nächsten Laden */ }
+      S.form = S.plan ? formAusPlan(S.plan) : S.form;
+      render(); toast("Inzwischen auf einem anderen Gerät geändert. Neu geladen, bitte die Änderung wiederholen.");
+    } else if (err.status === 401 || err.status === 403) abmelden("Das gespeicherte Kennwort gilt nicht mehr. Bitte das aktuelle Kennwort eingeben.");
+    else toast(fehlertext(err));
+  } finally { setBeschaeftigt(false); }
+}
+/** Eine gerechnete Variante des Plans in die Einstellungen eintragen: dort ansehen, ändern, speichern oder verwerfen. */
+function uebernimmVariante(plan, thema, was, id = null) {
+  if (S.tab !== "einstellungen") S.vorher = S.tab;
+  S.tab = "einstellungen"; S.thema = thema; S.form = formAusPlan(plan);
+  render(); window.scrollTo(0, 0);
+  if (id !== null) zeigeObjekt(id);
+  toast(`Eingetragen: ${was}. Gültig mit „Speichern“.`);
+}
+/** Karte eines Objekts in den Einstellungen in die Mitte holen. */
+function zeigeObjekt(id) {
+  const feld = [...document.querySelectorAll('[data-f$="|id"]')].find((x) => x.value === id)?.closest(".karte")?.querySelector('[data-f$="|verkauf"]');
+  if (feld) { feld.scrollIntoView({ block: "center" }); feld.focus({ preventScroll: true }); }
+}
+function oeffneEinstellungen() {
+  if (S.tab === "einstellungen") { if (ungespeichert()) { toast("Erst speichern oder verwerfen."); return; } S.tab = S.vorher; S.form = null; }
+  else { S.vorher = S.tab; S.tab = "einstellungen"; S.form = basisPlan() ? formAusPlan(basisPlan()) : null; }
+  render(); window.scrollTo(0, 0);
+}
+
+// ---------- Erfolgsquote: rechnet im Hintergrund, die Seite wartet nicht darauf ----------
+const Z = { fuer: null, nr: 0, erfolg: null, tabelle: null, vorschlaege: null, fehler: false, worker: null, ohneWorker: false };
+/** Ergebnisse zum gezeigten Stand, sonst null (dann zeigt die Seite „wird gerechnet“). */
+const zufall = () => (S.wirk && Z.fuer === S.wirk ? Z : null);
+function nimmZufall(nr, art, daten) {
+  if (nr !== Z.nr) return; // gehört zu einem älteren Stand
+  if (art === "erfolg") Z.erfolg = daten; else if (art === "tabelle") Z.tabelle = daten; else if (art === "vorschlaege") Z.vorschlaege = daten; else Z.fehler = true;
+  if (S.phase !== "bereit" || S.tab === "einstellungen" || Z.fuer !== S.wirk) return;
+  fuelleErfolg($("#app"), S.wirk, Z);
+  if (art === "erfolg") zeichne();
+}
+/** Ersatzweg ohne Web Worker: dieselbe Rechnung hier, in Schritten. */
+function rechneHier(nr, stand) {
+  const melde = (art, daten) => nimmZufall(nr, art, daten), gilt = () => nr === Z.nr;
+  Promise.all([import("./lib/zufall.js"), import("./lib/optimierung.js"), new Promise((fertig) => setTimeout(fertig, 50))])
+    .then(([z, o]) => z.rechneSchrittweise(stand, melde, gilt).then(() => o.vorschlaegeSchrittweise(stand, melde, gilt)))
+    .catch(() => nimmZufall(nr, "fehler", null));
+}
+function starteZufall() {
+  const stand = S.wirk;
+  if (!stand || Z.fuer === stand) return;
+  Object.assign(Z, { fuer: stand, erfolg: null, tabelle: null, vorschlaege: null, fehler: false });
+  const nr = ++Z.nr;
+  if (!Z.ohneWorker) {
+    try {
+      if (!Z.worker) {
+        Z.worker = new Worker(new URL("./rechner.js", import.meta.url), { type: "module" });
+        Z.worker.onmessage = (ev) => nimmZufall(ev.data.nr, ev.data.art, ev.data.daten);
+        Z.worker.onerror = (ev) => { ev.preventDefault?.(); Z.ohneWorker = true; Z.worker?.terminate(); Z.worker = null; if (Z.fuer) rechneHier(Z.nr, Z.fuer); };
+      }
+      Z.worker.postMessage({ nr, stand });
+      return;
+    } catch { Z.ohneWorker = true; Z.worker = null; }
+  }
+  rechneHier(nr, stand);
+}
+
+// ---------- Darstellung ----------
+function render() {
+  const app = $("#app");
+  document.body.classList.remove("mit-leiste", "mit-aktion");
+  if (S.phase === "start") { app.innerHTML = ""; return; }
+  if (S.phase === "gesperrt") { app.innerHTML = htmlSchloss(); $("#kennwort")?.focus({ preventScroll: true }); return; }
+  const fehler = S.stand ? pruefe(S.stand) : null;
+  const brauchbar = S.phase === "bereit" && S.stand && !fehler;
+  if (S.tab === "einstellungen") {
+    const mitForm = brauchbar && S.form;
+    document.body.classList.toggle("mit-leiste", brauchbar);
+    document.body.classList.toggle("mit-aktion", Boolean(mitForm));
+    app.innerHTML = htmlKopf() + `<main class="seite seite-einstellungen">${htmlEinstellungen(mitForm ? S.stand : null, S.form, geraetInfo(), S.thema)}</main>`
+      + (mitForm ? htmlAktion() + htmlThemen(S.thema) : brauchbar ? htmlLeiste() : "");
+    aktualisiereAktion();
+    return;
+  }
+  if (!brauchbar) { app.innerHTML = htmlKopf() + (fehler ? `<p class="hinweis fehler">${esc(fehler)}</p>` : htmlLeer()); return; }
+  const t = heute(), st = S.wirk;
+  starteZufall();
+  const inhalt = S.tab === "vermoegen" ? htmlVermoegen(st) : S.tab === "entnahmen" ? htmlEntnahmen(st, t) : S.tab === "plan" ? htmlPlan(st, S.alleJahre, S.kaufkraft, zufall(), S.planSicht, S.planZeile) : htmlUeberblick(st, t, zufall());
+  document.body.classList.add("mit-leiste");
+  app.innerHTML = htmlKopf() + `<main class="seite seite-${S.tab}">${inhalt}
+    <p class="fuss">Rechnung mit den Annahmen aus den Einstellungen, keine Prognose und keine Anlageberatung.</p></main>` + htmlLeiste();
+  zeichne();
+}
+function zeichne() {
+  if (S.phase !== "bereit" || !S.wirk || pruefe(S.stand) || S.tab === "einstellungen") return;
+  zeichneAnsicht($("#app"), S.wirk, heute(), S.kaufkraft, zufall(), S.planZeile);
+}
+function htmlLeiste() {
+  return `<nav class="leiste" aria-label="Abteilungen">${ABTEILUNGEN.map((a) =>
+    `<button type="button" data-akt="tab" data-tab="${a.id}" ${a.id === S.tab ? 'aria-current="page"' : ""}>${icon(a.icon)}<span>${a.name}</span></button>`).join("")}</nav>`;
+}
+function geraetInfo() {
+  const st = S.stand, plan = basisPlan(), staende = plan?.staende ?? [];
+  return { zeilen: [
+    ["Bankdaten vom", st ? zeitpunkt(st.bankdaten ?? st.erstellt) : "–"],
+    ["Hochgeladen", S.updatedAt ? ortszeit(S.updatedAt) : "–"],
+    ["Surface-Programm", st?.programm ? `Version ${String(st.programm).split(" ")[0]}` : "–"],
+    ["App", `Version ${VERSION}`],
+  ], umgestellt: S.planAlt, startplan: staende.length > 0,
+  projekt: [["Beginn", plan?.beginn ? monatText(plan.beginn) : "–"], ["Startplan", staende.length ? `vom ${datum(staende[0].d)}` : "entsteht beim Speichern"], ["Planstände", String(staende.length)]] };
+}
+
+const istIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const istInstalliert = window.navigator.standalone === true || window.matchMedia?.("(display-mode: standalone)").matches;
+
+function htmlSchloss() {
+  const tipp = istIos && !istInstalliert
+    ? `<p class="tipp">Am iPhone zuerst über „Teilen“ zum Home-Bildschirm hinzufügen und das Kennwort dann in der App vom Home-Bildschirm eingeben. Safari und die App merken es sich getrennt.</p>`
+    : "";
+  return `<main class="schloss">
+    <h1>Portfolio entsperren</h1>
+    <p>${esc(S.sperrText ?? "Das Kennwort steht im Programm auf dem Surface: Einstellungen, ganz unten. Es wird auf diesem Gerät nur einmal gebraucht.")}</p>
+    <form data-form="entsperren" novalidate>
+      <label for="kennwort">Kennwort</label>
+      <input class="eingabe" id="kennwort" name="code" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"
+             placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" aria-describedby="kennwort-zaehler kennwort-meldung">
+      <p class="zaehler" id="kennwort-zaehler" data-zaehler>0 von ${KENNWORT_LEN} Zeichen</p>
+      <button class="knopf" type="submit">Entsperren</button>
+      <p class="meldung" id="kennwort-meldung" data-meldung role="alert"></p>
+    </form>
+    ${tipp}
+    <p class="version">App-Version ${VERSION}</p>
+  </main>`;
+}
+
+function htmlKopf() {
+  const st = S.stand;
+  let zeile = "Noch kein Datenstand", hinweise = "";
+  if (st) {
+    const ok = !pruefe(st);
+    const u = ok ? ueberblick(S.wirk, heute()) : null;
+    zeile = `Bankdaten vom <b>${esc(zeitpunkt(st.bankdaten ?? st.erstellt))}</b>`;
+    if (u && u.tageAlt >= VERALTET_AB_TAGEN) hinweise += `<p class="hinweis">Die Bankdaten sind ${u.tageAlt} Tage alt. Neue entstehen, wenn das Programm auf dem Surface läuft.</p>`;
+  }
+  if (!S.online) hinweise += `<p class="hinweis">Keine Verbindung. Zu sehen ist der zuletzt geladene Stand.</p>`;
+  if (S.meldung) hinweise += `<p class="hinweis fehler">${esc(S.meldung)}</p>`;
+  if (st && !pruefe(st) && S.tab !== "einstellungen") {
+    // Im Plan steht etwas, dessen Monat vorbei ist: Der Wert zählt nicht mehr mit. Das soll niemand übersehen.
+    const r = ergebnis(S.wirk), vorbei = r.erledigt.filter((x) => x.art === "verkauf" || x.art === "auszahlung");
+    if (vorbei.length) hinweise += `<p class="hinweis">Im Plan vorbei: ${vorbei.map((x) => `${x.art === "auszahlung" ? "Auszahlung" : "Verkauf"} ${esc(x.name)} (${monatText(x.monat)})`).join(", ")}. ${vorbei.length === 1 ? "Der Wert zählt" : "Die Werte zählen"} nicht mehr mit. In den Einstellungen entfernen, samt Krediten und Mieten, oder den Monat ändern.</p>`;
+    if (r.hinweise.length) hinweise += `<p class="hinweis">Vertragsende vorbei: ${r.hinweise.map((x) => `${esc(x.name)} (${monatText(x.monat)})`).join(", ")}. Die Restschuld gilt als im nächsten Monat fällig. In den Einstellungen entfernen oder das Vertragsende ändern.</p>`;
+  }
+  if (S.planAlt && st && S.tab !== "einstellungen") hinweise += `<p class="hinweis">Neue Fassung der App: Der Plan ist umgerechnet. Bitte in den Einstellungen prüfen und speichern.</p>`;
+  if (!S.gemerkt) hinweise += `<p class="hinweis">Dieses Gerät kann das Kennwort nicht speichern (privater Modus?). Es wird beim nächsten Öffnen wieder gebraucht.</p>`;
+  const offen = S.tab === "einstellungen";
+  return `<header class="kopf"><p class="stand">${zeile}</p>
+    <button class="rund" type="button" data-akt="einstellungen" aria-label="${offen ? "Einstellungen schließen" : "Einstellungen"}" aria-pressed="${offen}">${icon(offen ? "i-close" : "i-gear")}</button></header>${hinweise}`;
+}
+
+function htmlLeer() {
+  return `<section class="leer-zustand"><h2>Noch kein Datenstand</h2>
+    <p>Starte das Programm auf dem Surface. Es liest die Bankdaten aus Hibiscus, verschlüsselt sie und lädt sie hoch. Danach hier aktualisieren.</p>
+    <div class="reihe"><button class="knopf" type="button" data-akt="aktualisieren">Jetzt aktualisieren</button></div></section>`;
+}
+
+// ---------- Rückfrage (Abmelden) ----------
+function frageAbmelden() {
+  const b = $("#blatt");
+  b.innerHTML = `<div class="blatt-innen"><div class="blatt-kopf"><h2 id="blatt-titel">Dieses Gerät abmelden?</h2>
+    <button class="rund" type="button" data-akt="blatt-zu" aria-label="Schließen">${icon("i-close")}</button></div>
+    <p class="satz">Danach braucht dieses Gerät das Kennwort erneut. Die Daten in der Datenbank bleiben erhalten.</p>
+    <div class="reihe"><button class="knopf gefahr" type="button" data-akt="abmelden-ja">Abmelden</button><button class="knopf zweit" type="button" data-akt="blatt-zu">Abbrechen</button></div></div>`;
+  if (!b.open) b.showModal();
+}
+function schliesseBlatt() { const b = $("#blatt"); if (b?.open) b.close(); }
+
+let toastTimer = null;
+function toast(text) {
+  const t = $("#toast");
+  t.textContent = text; t.classList.add("sichtbar");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("sichtbar"), 3200);
+}
+
+// ---------- Ereignisse ----------
+document.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-form]");
+  if (!form) return;
+  e.preventDefault();
+  if (form.dataset.form === "entsperren") entsperren(form);
+  else if (form.dataset.form === "einstellungen") speichern();
+});
+function beiEingabe(e) {
+  if (e.target.matches?.("[data-alter-regler]")) { S.planZeile = Number(e.target.value) || 0; zeigeAblesung($("#app"), S.wirk, S.planZeile, S.kaufkraft); return; }
+  if (e.target.id === "kennwort") {
+    // Das Feld selbst bleibt beim Tippen unangetastet (iOS verträgt Eingriffe während der Eingabe schlecht).
+    const z = $("[data-zaehler]");
+    if (z) z.textContent = `${normalizeKennwort(e.target.value).length} von ${KENNWORT_LEN} Zeichen`;
+  } else if (e.target.closest?.('[data-form="einstellungen"]')) {
+    if (e.type === "change") zeigeAbhaengiges($("#app"), e.target); // Auswahl gewechselt: abhängige Felder ein- oder ausblenden
+    S.form = leseForm($("#app"));
+    aktualisiereAktion();
+  }
+}
+document.addEventListener("input", beiEingabe);
+document.addEventListener("change", beiEingabe);
+document.addEventListener("click", async (e) => {
+  if (e.target.id === "blatt") { schliesseBlatt(); return; } // Tipp neben das Blatt
+  const el = e.target.closest("[data-akt]");
+  if (!el || beschaeftigt) return;
+  const akt = el.dataset.akt;
+  if (akt === "tab") {
+    if (S.tab === "einstellungen" && ungespeichert()) { toast("Erst speichern oder verwerfen."); return; }
+    if (el.dataset.tab !== S.tab) { S.tab = el.dataset.tab; S.form = null; LS.set("tab", S.tab); render(); window.scrollTo(0, 0); }
+  } else if (akt === "thema") {
+    if (THEMEN.some((t) => t.id === el.dataset.thema) && el.dataset.thema !== S.thema) { S.thema = el.dataset.thema; zeigeThema($("#app"), S.thema); window.scrollTo(0, 0); }
+  } else if (akt === "empfehlungen") {
+    const y = window.scrollY;
+    S.form = leseForm($("#app"));
+    S.form.renditeAllgemein = zeigeProzent(EMPFEHLUNG.renditeAllgemein);
+    for (const [k, v] of Object.entries(EMPFEHLUNG.renditen)) S.form.renditen[k] = zeigeProzent(v);
+    render(); window.scrollTo(0, y); toast("Empfehlungen eingetragen. Gültig mit „Speichern“.");
+  }
+  else if (akt === "start-neu") { const y = window.scrollY; S.form = leseForm($("#app")); S.form.startNeu = "ja"; render(); window.scrollTo(0, y); }
+  else if (akt === "jahre") { const y = window.scrollY; S.alleJahre = !S.alleJahre; render(); window.scrollTo(0, y); }
+  else if (akt === "plan-sicht") { const y = window.scrollY; S.planSicht = S.planSicht === "band" ? "klassen" : "band"; render(); window.scrollTo(0, y); }
+  else if (akt === "objekt-aendern") {
+    // vom Plan direkt zur Karte dieses Objekts in den Einstellungen
+    S.thema = "bestand";
+    if (S.tab !== "einstellungen") oeffneEinstellungen(); else zeigeThema($("#app"), "bestand");
+    zeigeObjekt(el.dataset.id);
+  }
+  else if (akt === "weg") {
+    // ein Weg, die Lücke zu schließen: mit dem geänderten Plan in die Einstellungen
+    const w = S.wirk ? wegeZurLuecke(S.wirk)[Number(el.dataset.weg)] : null;
+    if (w) uebernimmVariante(w.plan, w.art === "senken" ? "laufendes" : w.art === "ueberbruecken" ? "annahmen" : "bestand", w.titel, w.id ?? null);
+  }
+  else if (akt === "vorschlag") {
+    const v = zufall()?.vorschlaege?.liste[Number(el.dataset.nr)];
+    if (v) uebernimmVariante(v.plan, v.art === "bruecke" ? "annahmen" : "bestand", v.art === "bruecke" ? "Lücken werden überbrückt" : `${v.schritte.length} ${v.schritte.length === 1 ? "Änderung" : "Änderungen"}`);
+  }
+  else if (akt === "kaufkraft") { const y = window.scrollY; S.kaufkraft = !S.kaufkraft; render(); window.scrollTo(0, y); }
+  else if (akt === "einstellungen") oeffneEinstellungen();
+  else if (akt === "zeile-dazu" || akt === "zeile-weg") {
+    const y = window.scrollY;
+    S.form = leseForm($("#app"));
+    const zeilen = listeImForm(S.form, el.dataset.pfad);
+    if (akt === "zeile-dazu") { if (el.dataset.art === "ziel" && zeilen.length >= MAX_ZIELE) return; zeilen.push(LEERE_ZEILE[el.dataset.art]()); }
+    else zeilen.splice(Number(el.dataset.i), 1);
+    render(); window.scrollTo(0, y);
+    if (akt === "zeile-dazu" && el.dataset.art !== "ziel") { const neu = $(`input[type="text"][data-f^="${CSS.escape(`${el.dataset.pfad}|${zeilen.length - 1}|`)}"]`); neu?.scrollIntoView({ block: "center" }); neu?.focus({ preventScroll: true }); }
+  } else if (akt === "speichern") speichern();
+  else if (akt === "verwerfen") { S.form = basisPlan() ? formAusPlan(basisPlan()) : null; render(); toast("Änderungen verworfen."); }
+  else if (akt === "blatt-zu") schliesseBlatt();
+  else if (akt === "abmelden") frageAbmelden();
+  else if (akt === "abmelden-ja") abmelden();
+  else if (akt === "aktualisieren") {
+    setBeschaeftigt(true);
+    try { await aktualisiere(true); } finally { setBeschaeftigt(false); }
+  }
+});
+
+// Zeichnung im Plan: Tippen oder Ziehen wählt den Zeitpunkt (senkrechtes Wischen rollt weiter die Seite)
+function beiZeiger(e) {
+  const svg = e.target.closest?.('[data-zeichnung="verlauf"][data-sicht="klassen"]');
+  if (!svg || !S.wirk || (e.type === "pointermove" && e.pointerType === "mouse" && e.buttons === 0)) return;
+  const zeile = zeileBeiPunkt(svg, e.clientX, S.wirk);
+  if (zeile !== S.planZeile) { S.planZeile = zeile; zeigeAblesung($("#app"), S.wirk, zeile, S.kaufkraft); }
+}
+document.addEventListener("pointerdown", beiZeiger);
+document.addEventListener("pointermove", beiZeiger);
+
+let letztePruefung = 0;
+function leise() {
+  if (!S.keys || document.visibilityState !== "visible" || Date.now() - letztePruefung < 60000) return;
+  letztePruefung = Date.now();
+  aktualisiere(false);
+}
+document.addEventListener("visibilitychange", leise);
+window.addEventListener("online", () => { S.online = true; letztePruefung = 0; leise(); });
+window.addEventListener("offline", () => { S.online = false; if (S.phase !== "gesperrt" && !(S.tab === "einstellungen" && ungespeichert())) render(); });
+window.addEventListener("beforeunload", (e) => { if (S.tab === "einstellungen" && ungespeichert()) e.preventDefault(); });
+let resizeTimer = null;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(zeichne, 120); });
+
+// ---------- Start ----------
+async function start() {
+  const key = LS.get("key");
+  if (key) {
+    try {
+      S.keys = await keysFromMaster(fromB64(key));
+      const cache = LS.get("stand");
+      if (cache?.data) await uebernimmStand(cache, false); else S.phase = "leer";
+      const planCache = LS.get("plan");
+      if (planCache?.data) { try { await uebernimmPlan(planCache, false); } catch { LS.del("plan"); S.plan = null; S.planRev = 0; setzeWirk(); } }
+    } catch {
+      // gespeicherter Stand passt nicht zum Schlüssel: Stand verwerfen, Schlüssel behalten und neu laden
+      LS.del("stand"); LS.del("plan");
+      if (S.keys) Object.assign(S, { stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, wirk: null, phase: "leer" }); else { LS.del("key"); S.phase = "gesperrt"; }
+    }
+  } else S.phase = "gesperrt";
+  render();
+  if (S.keys) { letztePruefung = Date.now(); aktualisiere(false); }
+}
+start();
+
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+  navigator.serviceWorker.register("./sw.js").catch(() => { /* ohne Offline-Kopie geht es auch */ });
+}

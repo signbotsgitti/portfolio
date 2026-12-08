@@ -1,0 +1,94 @@
+# Portfolio
+
+Installierbare PWA: Vermögensübersicht auf iPhone und Rechner. Die Zahlen kommen von einem Programm auf dem
+eigenen Rechner, das die Bankdaten aus Hibiscus liest, **dort verschlüsselt** und hochlädt. Die Datenbank und
+dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf einem Gerät mit dem App-Kennwort.
+
+- **Frontend:** statische PWA ohne Build-Schritt (`public/`), mobil zuerst, Deutsch, hell/dunkel nach System,
+  Schrift liegt im Repository (keine Anfragen an Dritte)
+- **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
+- **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
+  (security definer); die Tabellen haben Row Level Security ohne Policies
+- **Stand:** Fassung 1.0 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+  Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
+  - **Eingabe in fünf Themen:** Start (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn), Bestand,
+    Laufendes (Bedarf ohne Kreditraten, feste Ausgaben, Einnahmen), Ereignisse (einmalige Zahlungen), Annahmen
+    (Renditen mit Empfehlung, Inflation, Steuern auf Erträge, Zins für die Überbrückung, Schwankungen).
+  - **Je Objekt eine Karte:** Eine Immobilie trägt Wert, Mieten, Kredite (mit Anschlussfinanzierung und Ablösung) und
+    den geplanten Verkauf. Beim Verkauf endet die Miete, die Kredite werden aus dem Erlös getilgt, der Rest fließt in
+    bis zu drei Assetklassen. Eine Auszahlung (z. B. Lebensversicherung) nennt Wert, Monat und erwartete Summe und den
+    Kredit, den sie tilgt; kommt sie nach dessen Vertragsende, fragt die App nach der Zwischenfinanzierung.
+  - **Kein Geld verschwindet:** Deckt das flüssige Vermögen den Bedarf nicht, obwohl noch Werte da sind, meldet die
+    App eine **Lücke** (Fehlbetrag, verzinst mitgeführt) und nennt vier Wege, sie zu schließen: einen geplanten Verkauf
+    vorziehen, ein anderes Objekt verkaufen, überbrücken, den Bedarf senken. „Aufgebraucht“ ist das Vermögen erst, wenn
+    es nach Schulden und Fehlbetrag bei null ist. Kreditraten zählen immer zusätzlich zum Bedarf und enden mit dem Kredit.
+  - **Vorschläge:** Die App kombiniert die Wege zu ganzen Plänen und ordnet sie nach der Erfolgsquote (Rechenvorschläge
+    zu Zeitpunkten im eigenen Plan, keine Anlageberatung). „Übernehmen“ trägt eine Variante in die Einstellungen ein.
+  - **Erfolgsquote:** 2.000 Verläufe mit zufällig schwankenden Jahresrenditen je Assetklasse und schwankender Inflation,
+    mit festen Würfeln (gleiche Eingaben, gleiches Ergebnis). Drei Ausgänge: ohne Lücke, mit überbrückter Lücke,
+    aufgebraucht. Dazu das Band vom 10. bis 90. Perzentil und eine Was-wäre-wenn-Tabelle. Alles rechnet ein Web Worker.
+  - **Plan über die Zeit:** Werte und Restschulden tragen ihren Stichtag und werden bis heute fortgeschrieben. Was im
+    Plan vorbei ist, zählt nicht mehr (und wird gemeldet). Beim Speichern hält die App fest, was der Plan vorhersagt;
+    „Plan gegen Ist“ vergleicht später das Vermögen mit dem Startplan.
+  - Pläne der Fassungen bis 0.8 (Alter statt Monat und Jahr) werden beim Laden umgerechnet (`alsV2` in
+    `public/lib/rechnung.js`). Im Fach `plan` liegt neben dem Plan ein Abbild in der alten Form für das Programm auf
+    dem Rechner.
+
+## Sicherheit
+
+| Was | Wo | Schutz |
+|---|---|---|
+| App-Kennwort (20 Zeichen, 100 Bit Zufall) | erzeugt das Programm auf dem Rechner; einmal je Gerät eingeben | steht nirgends im Repository und nicht in der Datenbank |
+| Datenstand | Supabase, Tabelle `pf_store` | AES-256-GCM, Schlüssel aus dem Kennwort (PBKDF2-HMAC-SHA256, 600.000 Runden) |
+| Geräte-Token | aus dem Kennwort abgeleitet | in der Datenbank liegt nur sein SHA-256-Wert |
+
+Der Datenstand enthält Salden, Depotpositionen, Wertverlauf, Entnahmen als Tagessummen und den Plan. Nicht enthalten:
+IBANs, volle Kontonummern (nur die letzten vier Ziffern), einzelne Buchungen mit Empfänger oder Text.
+
+Im Repository stehen nur Projekt-URL und öffentlicher Schlüssel von Supabase (`public/config.js`).
+
+**Zu wissen:** Alle Seiten unter derselben Adresse (`<name>.github.io`) teilen sich im Browser einen Speicher. Die auf
+dem iPhone installierte App hat ihren eigenen. Wer die App im Browser nutzt, sollte dort keinen fremden Seiten
+derselben Adresse trauen müssen; eine eigene Subdomain trennt das vollständig.
+
+## Einrichten
+
+1. **Datenbank:** Supabase → SQL Editor → Inhalt von `supabase/2026-12-07-portfolio-schema.sql` ausführen. Mehrfach
+   ausführbar, berührt nur Objekte mit dem Präfix `pf_`.
+2. **Programm auf dem Rechner starten:** Beim ersten Lauf erzeugt es das App-Kennwort, richtet die Ablage ein, lädt den
+   ersten Datenstand hoch und zeigt Adresse und Kennwort an.
+3. **iPhone:** Adresse in Safari öffnen → Teilen → „Zum Home-Bildschirm“. Die App vom Home-Bildschirm starten und dort
+   das Kennwort eingeben (Safari und die installierte App merken es sich getrennt).
+
+Wird das komplette Schema der Hausputz-App erneut ausgeführt, entzieht es allen Funktionen die Ausführungsrechte.
+Danach Schritt 1 wiederholen; die App meldet das als „Die Datenbank kennt die App noch nicht“.
+
+**Neues Kennwort:** im SQL Editor `delete from public.pf_access; delete from public.pf_store;` ausführen, auf dem
+Rechner die Datei `app-zugang.properties` löschen und das Programm starten.
+
+## Entwicklung
+
+```bash
+npm install
+npm test        # Verschlüsselung, Rechnung, Plan, Erfolgsquote, Vorschläge, Datenbank-Funktionen (PGlite)
+npm run dev     # Dev-Server: App + Datenbank-Funktionen lokal, Daten nur im Speicher
+```
+
+- `public/lib/crypto.js` – Schlüsselableitung und AES-GCM; dieselbe Rechnung steckt im Programm auf dem Rechner (Java).
+  `test/crypto.test.mjs` prüft mit festen Werten aus dem Java-Teil, dass sich beide Seiten verstehen.
+- `public/lib/rechnung.js` – die Rechnung: Regelwerk im Kopf der Datei, Vorbereitung, Monatsschleife. Geprüft an Fällen,
+  die sich von Hand nachrechnen lassen (`test/regeln.test.mjs`), gegen die Rechnung der Fassung 0.8, wo die Regeln
+  gleich geblieben sind (`test/altneu.test.mjs`, `test/alt/`), und außerhalb des Repositorys gegen eine zweite,
+  unabhängig geschriebene Rechnung.
+- `public/lib/stand.js` – Aufbereitung für die Anzeige, Zahlenformate (rein, getestet).
+- `public/lib/plan.js` – der Plan: Formular lesen und prüfen, Umstellung alter Pläne, Ablage im Fach `plan`,
+  Planstände (rein, getestet). Bankdaten liegen im Fach `stand`.
+- `public/lib/zufall.js` – Erfolgsquote und Was-wäre-wenn: Zufallsgenerator, Verläufe, Perzentile (rein, getestet).
+- `public/lib/optimierung.js` – Wege, eine Lücke zu schließen, und Vorschläge (rein, getestet).
+- `public/rechner.js` – Web Worker für `lib/zufall.js` und `lib/optimierung.js`; ohne Worker rechnet die App selbst.
+- `public/ansichten.js` – die vier Abteilungen als HTML und ihre Zeichnungen (SVG).
+- `public/einstellungen.js` – Formular der Einstellungen.
+- `public/app.js` – Steuerung: entsperren, laden, Abteilung wählen, letzter Stand offline.
+- `supabase/` – Tabellen und Funktionen `pf_setup`, `pf_put`, `pf_get`.
+
+Alle Daten in `test/` sind erfunden. Schrift: Barlow und Barlow Semi Condensed (SIL Open Font License, siehe `public/fonts/OFL-Barlow.txt`).
