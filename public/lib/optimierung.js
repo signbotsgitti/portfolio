@@ -1,16 +1,14 @@
 // Portfolio – Lücken schließen und Vorschläge rechnen. Rein (ohne DOM), getestet.
-// Eine Lücke entsteht, wenn das flüssige Vermögen den Bedarf nicht deckt, obwohl noch Werte da sind. Vier Wege
-// schließen sie: einen geplanten Verkauf vorziehen, ein anderes Objekt verkaufen, überbrücken, den Bedarf senken.
+// Eine Lücke entsteht, wenn das flüssige Vermögen den Bedarf nicht deckt, obwohl noch Werte da sind. Drei Wege
+// schließen sie: einen geplanten Verkauf vorziehen, ein anderes Objekt verkaufen, den Bedarf senken.
 // Die Vorschläge kombinieren diese Wege zu ganzen Plänen und ordnen sie nach der Erfolgsquote.
 // Es sind Rechenvorschläge zu Zeitpunkten im eigenen Plan, keine Empfehlung für bestimmte Anlagen.
-import { rechne, vorbereite, simuliere, monatNr, UEBERBRUECKUNG } from "./rechnung.js";
+import { rechne, vorbereite, simuliere, monatNr } from "./rechnung.js";
 import { zeigeMonat } from "./plan.js";
 import { eur, ergebnis } from "./stand.js";
 import { verlaeufe, LAEUFE } from "./zufall.js";
 
 const kopie = (p) => JSON.parse(JSON.stringify(p));
-const NBSP = " ";
-const satz = (n) => new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 }).format(n);
 
 /** Schnelle Probe eines Plans: Beginn der ersten Lücke (Monate ab heute, null: keine), aufgebraucht, Vermögen nach Schulden am Ende. */
 export function probe(stand, plan) {
@@ -45,7 +43,7 @@ const WEGE = new WeakMap();
 /**
  * Die Wege, die erste Lücke des Plans zu schließen. Ergebnis null (keine Lücke) oder
  * { luecke, wege: [{ art, titel, plan, lueckeAb, aufgebrauchtAb, ende, … }] }: je Weg der geänderte Plan und was er bewirkt.
- * art: vorziehen | verkaufen | ueberbruecken | senken.
+ * art: vorziehen | verkaufen | senken.
  */
 export function wegeFuerLuecke(stand, r = null) {
   const gemerkt = r === null || r === undefined;
@@ -67,15 +65,13 @@ function wege(stand, r) {
     liste.push({ art: geplant ? "vorziehen" : "verkaufen", id: o.id, name: o.name, monat: von, plan: p, ...probe(stand, p),
       titel: geplant ? `Verkauf ${o.name} auf ${zeigeMonat(von)} vorziehen (geplant ${zeigeMonat(o.monat)})` : `${o.name} im ${zeigeMonat(von)} verkaufen` });
   }
-  liste.push({ art: "ueberbruecken", plan: { ...kopie(plan), lueckenOk: true }, ...probe(stand, plan),
-    titel: `Überbrücken mit einem Kredit zu ${satz(plan.ueberbrueckung ?? UEBERBRUECKUNG)}${NBSP}% Zins, bis wieder Geld zufließt` });
   // Bedarf senken: der höchste Bedarf ab Beginn der Lücke, mit dem keine Lücke mehr entsteht
   const jetzt = bedarfIm(plan, von);
   if (jetzt > 0 && probe(stand, mitBedarf(plan, von, 0)).lueckeAb === null) {
     let lo = 0, hi = jetzt;
     for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (probe(stand, mitBedarf(plan, von, mid)).lueckeAb === null) lo = mid; else hi = mid; }
     const betrag = Math.floor(lo / 10) * 10, p = mitBedarf(plan, von, betrag);
-    if (betrag < jetzt) liste.push({ art: "senken", monat: von, betrag, bisher: jetzt, plan: p, ...probe(stand, p), titel: `Bedarf ab ${zeigeMonat(von)} auf ${eur(betrag)} im Monat senken (bisher ${eur(jetzt)})` });
+    if (betrag < jetzt) liste.push({ art: "senken", monat: von, betrag, bisher: jetzt, plan: p, ...probe(stand, p), titel: `Zum Leben ab ${zeigeMonat(von)} auf ${eur(betrag)} im Monat senken (bisher ${eur(jetzt)})` });
   }
   return { luecke: L, wege: liste };
 }
@@ -83,7 +79,6 @@ function wege(stand, r) {
 /**
  * Die Pläne, die als Vorschlag in Frage kommen (ohne Erfolgsquote, schnell). Ergebnis [] ohne Lücke, sonst
  * [{ art, schritte, plan, lueckenlos, ende, bedarf? }] (ende: Vermögen nach Schulden am Ende der Rechnung, in heutiger Kaufkraft):
- * - bruecke: der Plan wie er ist, die Lücken werden überbrückt (entfällt, wenn das Vermögen damit aufgebraucht wäre);
  * - verkauf: Pläne ohne Lücke, die entstehen, wenn Verkäufe vorgezogen oder weitere Objekte verkauft werden;
  * - bedarf: nur wenn kein Verkauf die Lücken schließt – so viel verkaufen wie möglich und den Bedarf senken (bedarf: neuer Betrag im Monat).
  */
@@ -115,9 +110,7 @@ export function kandidaten(stand, r0 = rechne(stand)) {
     for (const w of erste) if (w.art === "senken") weiter(w.plan, [w.titel], 1, w.betrag);
     liste = [...fertig.values()];
   }
-  const bruecke = erste.find((w) => w.art === "ueberbruecken");
-  return [...(r0.aufgebrauchtAb ? [] : [{ art: "bruecke", plan: bruecke.plan, schritte: [bruecke.titel], lueckenlos: false, ende: real(r0) }]),
-    ...liste.sort((a, b) => (b.bedarf ?? Infinity) - (a.bedarf ?? Infinity) || b.ende - a.ende).slice(0, 4)];
+  return liste.sort((a, b) => (b.bedarf ?? Infinity) - (a.bedarf ?? Infinity) || b.ende - a.ende).slice(0, 4);
 }
 
 // Pläne, die den Bedarf halten, nach der Erfolgsquote; danach die mit gesenktem Bedarf, der höchste Bedarf zuerst

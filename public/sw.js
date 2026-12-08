@@ -1,6 +1,6 @@
 // Service Worker: Die App-Hülle bleibt offline verfügbar. Den letzten (verschlüsselten) Datenstand hält die App
 // selbst im Gerätespeicher; Anfragen an die Datenbank werden nie zwischengespeichert.
-const VERSION = "portfolio-v1.1.0";
+const VERSION = "portfolio-v1.2.0";
 const BASE = self.registration.scope; // z. B. https://user.github.io/portfolio/
 const SHELL = ["", "index.html", "app.js", "styles.css", "config.js", "ansichten.js", "einstellungen.js", "rechner.js", "lib/crypto.js", "lib/stand.js", "lib/rechnung.js", "lib/plan.js", "lib/zufall.js", "lib/optimierung.js", "manifest.webmanifest",
   "fonts/barlow-latin-400-normal.woff2", "fonts/barlow-latin-500-normal.woff2", "fonts/barlow-latin-600-normal.woff2",

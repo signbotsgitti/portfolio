@@ -41,14 +41,37 @@ export function ausSpeicher(obj, heute) {
 // Einordnung in die Themen der Einstellungen (Haushalt, Einkünfte, Ausgaben, Versicherungen, Immobilien, Renten, …)
 const VERSICHERUNG = /versicher|\blv\s*\d*\b|police|versorgungswerk|\bbu\b|\bpkv\b|\bkv\b|haftpflicht|pflege-?v|rechtsschutz|hausrat|riester|r(ü|ue)rup|basisrente/i;
 const RENTE = /rente|pension|versorgungswerk|ruhegeld|ruhegehalt/i;
+/** Stand der Einordnung, den die Einstellungen speichern. Ein Plan mit diesem Kennzeichen bleibt beim Laden, wie er ist. */
+export const ORDNUNG = 3;
 /**
- * Ordnet einen Plan, der noch nicht durch die Einstellungen mit Themen gegangen ist, in deren Themen ein, nach dem Namen:
- * Eine Einnahme wird Rente oder Einkunft, eine feste Ausgabe Versicherung oder Ausgabe. Was nach Versicherung klingt und
- * zu einem Monat Geld bringt (eine künftige einmalige Einnahme oder ein Wert mit Verkaufsmonat), wird zur Auszahlung
- * einer Versicherung. An der Hochrechnung ändert das nichts. Was die Einstellungen gespeichert haben (ordnung: 2), bleibt.
+ * Bringt einen Plan in die Form, die die Einstellungen pflegen (Kennzeichen ordnung):
+ *  2  Themen: Eine Einnahme wird nach dem Namen Rente oder Einkunft, eine feste Ausgabe Versicherung oder Ausgabe. Was
+ *     nach Versicherung klingt und zu einem Monat Geld bringt (eine künftige einmalige Einnahme oder ein Wert mit
+ *     Verkaufsmonat), wird zur Auszahlung einer Versicherung. An der Hochrechnung ändert das nichts.
+ *  3  Fixe Ausgaben und Geld zum Leben: Die festen Ausgaben kommen immer zum Betrag der Stufen dazu. Enthielt der Betrag
+ *     sie bisher, wird er je Stufe um die festen Ausgaben gekürzt, die zu ihrem Beginn laufen (siehe rechnetUm).
+ *     Die Wahl „Lücken überbrücken“ entfällt.
  */
 export function ordne(plan, heute) {
-  if (!plan || plan.ordnung === 2) return plan;
+  if (!plan || plan.ordnung === ORDNUNG) return plan;
+  let p = plan.ordnung >= 2 ? plan : inThemen(plan, heute);
+  if (rechnetUm(p)) {
+    const jetzt = monatIso(monatNr(heute)), verkauf = new Map((p.werte ?? []).map((w) => [w.id, w.verkauf ?? null]));
+    const laeuft = (a, monat) => (leer(a.bis) || a.bis >= monat) && (leer(a.objekt) || leer(verkauf.get(a.objekt)) || verkauf.get(a.objekt) >= monat);
+    const fixIm = (monat) => p.ausgaben.reduce((sum, a) => (laeuft(a, monat) ? sum + (a.betrag ?? 0) : sum), 0);
+    p = { ...p, phasen: p.phasen.map((x) => ({ ...x, betrag: Math.max(0, r2((x.betrag ?? 0) - fixIm(leer(x.ab) || x.ab < jetzt ? jetzt : x.ab))) })) };
+  }
+  return { ...p, ordnung: ORDNUNG, ausgabenImBedarf: false, lueckenOk: false };
+}
+/**
+ * Ob ordne() Beträge ändert: Der Plan führt feste Ausgaben, die bisher im Betrag der Stufen enthalten waren. Danach
+ * stehen in den Stufen nur noch die Beträge darüber hinaus. Gleich bleibt die Hochrechnung, solange keine feste
+ * Ausgabe mitten in einer Stufe endet; endet eine, sinkt der Bedarf jetzt um ihren Betrag (vorher blieb er gleich).
+ */
+export function rechnetUm(plan) {
+  return Boolean(plan) && plan.ordnung !== ORDNUNG && plan.ausgabenImBedarf !== false && (plan.ausgaben ?? []).some((a) => a.betrag > 0) && (plan.phasen ?? []).length > 0;
+}
+function inThemen(plan, heute) {
   const jetzt = monatIso(monatNr(heute)), ids = new Set((plan.werte ?? []).map((w) => w.id));
   const werte = (plan.werte ?? []).map((w) => ((w.art ?? "wert") === "wert" && !w.liquide && !leer(w.verkauf) && VERSICHERUNG.test(w.name ?? "") ? { ...w, art: "auszahlung" } : w)), einmal = [];
   for (const e of plan.einmal ?? []) {
@@ -56,7 +79,7 @@ export function ordne(plan, heute) {
     const id = neueId("w", ids); ids.add(id);
     werte.push({ id, art: "auszahlung", name: e.name, klasse: "Sonstiges", wert: 0, stand: jetzt, verkauf: e.am, kosten: 0, liquide: false, auszahlung: e.betrag, ...(e.ziele?.length ? { ziele: e.ziele } : {}) });
   }
-  return { ...plan, ordnung: 2, einmal, werte,
+  return { ...plan, einmal, werte,
     einnahmen: (plan.einnahmen ?? []).map((e) => (!leer(e.objekt) || e.art === "rente" || e.art === "einkunft" ? e : { ...e, art: RENTE.test(e.name ?? "") ? "rente" : "einkunft" })),
     ausgaben: (plan.ausgaben ?? []).map((a) => (a.art === "versicherung" || a.art === "ausgabe" ? a : { ...a, art: VERSICHERUNG.test(a.name ?? "") ? "versicherung" : "ausgabe" })) };
 }
@@ -195,10 +218,10 @@ export function formAusPlan(plan) {
     personen: (plan.personen ?? []).map((p) => ({ name: p.name ?? "", geburt: p.geburt ?? "" })), ende: plan.ende ?? "",
     reihenfolge: plan.reihenfolge, istRechnung: plan.istRechnung,
     renditeAllgemein: zeigeProzent(plan.renditeAllgemein), renditen: ren, schwankungen: schw, inflation: zeigeProzent(plan.inflation || null),
-    ueberbrueckung: zeigeProzent(plan.ueberbrueckung ?? UEBERBRUECKUNG), steuer: zeigeProzent(plan.steuer || null), lueckenOk: plan.lueckenOk ? "ja" : "nein",
+    steuer: zeigeProzent(plan.steuer || null),
     phasen: (plan.phasen ?? []).map((x) => ({ ab: x.ab ?? "", betrag: zeigeBetrag(x.betrag) })),
     einnahmen: frei.filter((x) => x.art !== "rente").map(einkunftForm), renten: frei.filter((x) => x.art === "rente").map(einnahmeForm),
-    ausgaben: ausgaben.filter((x) => x.art !== "versicherung").map(ausgabeForm), ausgabenImBedarf: plan.ausgabenImBedarf === false ? "nein" : "ja",
+    ausgaben: ausgaben.filter((x) => x.art !== "versicherung").map(ausgabeForm),
     versicherungen: [
       ...auszahlungen.map((w) => ({
         id: w.id ?? "", name: w.name, beitrag: zeigeBetrag(beitrag.get(w.id)?.betrag ?? null), beitragBis: beitrag.get(w.id)?.bis ?? "", klasse: w.klasse, wert: zeigeBetrag(w.wert || null),
@@ -369,7 +392,7 @@ export function planAusForm(f, heute, alt = null) {
   liste(f.einnahmen).filter((x) => !(leer(x.name) && leer(x.betrag))).forEach((x, i) => einnahmen.push(leseEinnahme(x, `Einkunft „${name(x.name) || i + 1}“`, zuImmo(x), zuImmo(x) ? null : "einkunft")));
   liste(f.renten).filter((x) => !(leer(x.name) && leer(x.betrag))).forEach((x, i) => einnahmen.push(leseEinnahme(x, `Rente „${name(x.name) || i + 1}“`, null, "rente")));
   for (const e of einnahmen) if (e.person !== null && !(Number.isInteger(e.person) && e.person >= 0 && e.person < personen.length)) e.person = null;
-  const phasen = liste(f.phasen).filter((x) => !(leer(x.ab) && leer(x.betrag))).map((x, i) => ({ ab: optMonat(x.ab, `Ziele, Stufe ${i + 1}, ab`), betrag: zahl(x.betrag, `Ziele, Stufe ${i + 1}, Betrag`, 0, 1e7) }));
+  const phasen = liste(f.phasen).filter((x) => !(leer(x.ab) && leer(x.betrag))).map((x, i) => ({ ab: optMonat(x.ab, `Ziele, Stufe ${i + 1}, ab`), betrag: zahl(x.betrag, `Ziele, Stufe ${i + 1}, zum Leben`, 0, 1e7) }));
   const abs = phasen.map((x) => x.ab ?? "");
   if (new Set(abs).size !== abs.length) fehler.push("Ziele: Jeder Monat darf nur einmal vorkommen (eine Stufe ohne Monat gilt ab sofort).");
   liste(f.ausgaben).filter((x) => !(leer(x.name) && leer(x.betrag) && leer(x.bis))).forEach((x, i) => {
@@ -398,7 +421,8 @@ export function planAusForm(f, heute, alt = null) {
     if (!leer(f.schwankungen?.[k])) { const v = zahl(f.schwankungen[k], `Schwankung ${n}`, 0, 80); if (v !== null) schwankungen[k] = v; }
   }
   const inflation = prozent(f.inflation, "Inflation", -5, 20);
-  const ueberbrueckung = prozent(f.ueberbrueckung, "Zins für die Überbrückung", 0, 25, UEBERBRUECKUNG);
+  // Zins, mit dem ein Fehlbetrag in der Rechnung mitläuft: nicht mehr einstellbar, der gespeicherte Wert bleibt
+  const ueberbrueckung = alt?.ueberbrueckung ?? UEBERBRUECKUNG;
   const steuer = prozent(f.steuer, "Steuern auf Erträge", 0, 60);
 
   let korrektur = null;
@@ -415,9 +439,9 @@ export function planAusForm(f, heute, alt = null) {
   for (const [key, text] of Object.entries(f.namen ?? {})) if (!leer(text)) namen[key] = name(text);
 
   const plan = {
-    v: 2, ordnung: 2, beginn: f.startNeu === "ja" ? jetzt : alt?.beginn ?? jetzt, personen, ende, reihenfolge: f.reihenfolge === "anteilig" ? "anteilig" : "konten_zuerst",
-    renditeAllgemein, renditen, schwankungen, inflation, ueberbrueckung, steuer, lueckenOk: f.lueckenOk === "ja",
-    phasen: phasen.sort((a, b) => ((a.ab ?? "") < (b.ab ?? "") ? -1 : 1)), einnahmen, ausgaben, ausgabenImBedarf: f.ausgabenImBedarf !== "nein", einmal, schulden, werte,
+    v: 2, ordnung: ORDNUNG, beginn: f.startNeu === "ja" ? jetzt : alt?.beginn ?? jetzt, personen, ende, reihenfolge: f.reihenfolge === "anteilig" ? "anteilig" : "konten_zuerst",
+    renditeAllgemein, renditen, schwankungen, inflation, ueberbrueckung, steuer, lueckenOk: false,
+    phasen: phasen.sort((a, b) => ((a.ab ?? "") < (b.ab ?? "") ? -1 : 1)), einnahmen, ausgaben, ausgabenImBedarf: false, einmal, schulden, werte,
     istRechnung: f.istRechnung === "netto" ? "netto" : "brutto", korrektur, klassen, namen, staende: f.startNeu === "ja" ? [] : alt?.staende ?? [],
   };
   return { plan, fehler };

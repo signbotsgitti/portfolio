@@ -9,27 +9,32 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 1.1 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 1.2 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
-    Einkünfte, Ausgaben, Versicherungen (Beitrag und Auszahlung in einer Karte), Immobilien, Renten, Konten und Depots,
-    Sonstige Werte, Annahmen (Renditen mit Empfehlung, Inflation, Steuern auf Erträge, Zins für die Überbrückung,
-    Schwankungen) und Ziele (Betrag zum Leben ohne Kreditraten, Umgang mit Lücken). Die Themen stehen als Kacheln fest
-    am unteren Rand, darunter „Speichern“; oben rollt der Bereich mit den Feldern. Höchstens zwei Felder nebeneinander;
-    Monat und Jahr sind zwei Auswahlfelder (die Monatsauswahl der Browser hält sich auf dem iPhone nicht an das Raster).
+    Einkünfte, Ausgaben, Versicherungen (Beitrag und Auszahlung in einer Karte), Immobilien, Renten, Konten und Depots
+    (eigene Namen, Assetklasse je Wertpapier), Sonstige Werte, Annahmen (Rendite und Schwankung je Assetklasse mit
+    Empfehlung, Inflation, Steuern auf Erträge, Reihenfolge und Zählweise der Entnahmen) und Ziele.
+  - **Ziele:** Feste Ausgaben, Versicherungsbeiträge und Kreditraten sind die fixen Ausgaben; eingetragen wird nur, was
+    darüber hinaus zum Leben gebraucht wird (in Stufen). Eine Übersicht zeigt je Zeitpunkt Einnahmen, fixe Ausgaben,
+    den Betrag zum Leben und die Entnahme aus dem Vermögen, die sich daraus ergibt.
+  - **Raster der Einstellungen:** Die Themen stehen als Kacheln fest am unteren Rand, darunter „Speichern“; oben rollt
+    der Bereich mit den Feldern. Alles sitzt auf vier gleich breiten Spalten, ein Feld nimmt eine bis vier davon; so
+    passen die Breiten von Zeile zu Zeile zusammen. Monat und Jahr sind zwei Auswahlfelder (die Monatsauswahl der
+    Browser hält sich auf dem iPhone nicht an das Raster).
   - **Je Objekt eine Karte:** Eine Immobilie trägt Wert, Mieten, Kredite (mit Anschlussfinanzierung und Ablösung) und
     den geplanten Verkauf. Beim Verkauf endet die Miete, die Kredite werden aus dem Erlös getilgt, der Rest fließt in
     bis zu drei Assetklassen. Eine Versicherung nennt ihren Beitrag und, wenn sie etwas auszahlt, Wert, Monat und
     erwartete Summe und den Kredit, den sie tilgt; der Beitrag endet mit der Auszahlung. Kommt die Auszahlung nach dem
     Vertragsende des Kredits, fragt die App nach der Zwischenfinanzierung.
   - **Kein Geld verschwindet:** Deckt das flüssige Vermögen den Bedarf nicht, obwohl noch Werte da sind, meldet die
-    App eine **Lücke** (Fehlbetrag, verzinst mitgeführt) und nennt vier Wege, sie zu schließen: einen geplanten Verkauf
-    vorziehen, ein anderes Objekt verkaufen, überbrücken, den Bedarf senken. „Aufgebraucht“ ist das Vermögen erst, wenn
+    App eine **Lücke** (Fehlbetrag, verzinst mitgeführt) und nennt drei Wege, sie zu schließen: einen geplanten Verkauf
+    vorziehen, ein anderes Objekt verkaufen, den Betrag zum Leben senken. „Aufgebraucht“ ist das Vermögen erst, wenn
     es nach Schulden und Fehlbetrag bei null ist. Kreditraten zählen immer zusätzlich zum Bedarf und enden mit dem Kredit.
   - **Vorschläge:** Die App kombiniert die Wege zu ganzen Plänen und ordnet sie nach der Erfolgsquote (Rechenvorschläge
     zu Zeitpunkten im eigenen Plan, keine Anlageberatung). „Übernehmen“ trägt eine Variante in die Einstellungen ein.
   - **Erfolgsquote:** 2.000 Verläufe mit zufällig schwankenden Jahresrenditen je Assetklasse und schwankender Inflation,
-    mit festen Würfeln (gleiche Eingaben, gleiches Ergebnis). Drei Ausgänge: ohne Lücke, mit überbrückter Lücke,
+    mit festen Würfeln (gleiche Eingaben, gleiches Ergebnis). Drei Ausgänge: ohne Lücke, mit zeitweiser Lücke,
     aufgebraucht. Dazu das Band vom 10. bis 90. Perzentil und eine Was-wäre-wenn-Tabelle. Alles rechnet ein Web Worker.
   - **Plan über die Zeit:** Werte und Restschulden tragen ihren Stichtag und werden bis heute fortgeschrieben. Was im
     Plan vorbei ist, zählt nicht mehr (und wird gemeldet). Beim Speichern hält die App fest, was der Plan vorhersagt;

@@ -1,7 +1,7 @@
 // Einstellungen: Formular hin und zurück, Prüfungen, Umstellung alter Pläne, Planstände.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formAusPlan, planAusForm, gleich, ausSpeicher, fuerSpeicher, ausStand, ordne, wirksam, mitStand, vorhersage, leseMonat, leseZahl, leseTag, zeigeTag, alterIn, zeigeMonat, MAX_STAENDE } from "../public/lib/plan.js";
+import { formAusPlan, planAusForm, gleich, ausSpeicher, fuerSpeicher, ausStand, ordne, rechnetUm, ORDNUNG, wirksam, mitStand, vorhersage, leseMonat, leseZahl, leseTag, zeigeTag, alterIn, zeigeMonat, MAX_STAENDE } from "../public/lib/plan.js";
 import { rechne, alsV2 } from "../public/lib/rechnung.js";
 import { muster, musterPlan, planV08, AKTIEN, ANLEIHEN, IMMO } from "./_muster.mjs";
 
@@ -27,9 +27,11 @@ test("Formular: Kredite und Mieten stehen bei ihrer Immobilie, hin und zurück �
   assert.deepEqual(f.versicherungen.map((w) => [w.name, w.beitrag, w.tilgt, w.zins, w.auszahlung, w.verkauf]), [["Police Muster", "", "k2", "4,5", "66.000", "2038-09"], ["Krankenversicherung", "640", "", "", "", ""]]);
   assert.deepEqual(f.ausgaben, [], "der Beitrag steht bei den Versicherungen");
   assert.deepEqual(f.werte.map((w) => [w.name, w.liquide]), [["Oldtimer", "nein"]]);
-  assert.equal(f.immobilien[0].kredite[0].amEnde, "anschluss"); assert.equal(f.lueckenOk, "nein"); assert.deepEqual(f.einmal.map((e) => [e.art, e.betrag]), [["abfluss", "26.000"], ["zufluss", "40.000"]]);
+  assert.equal(f.immobilien[0].kredite[0].amEnde, "anschluss"); assert.deepEqual(f.einmal.map((e) => [e.art, e.betrag]), [["abfluss", "26.000"], ["zufluss", "40.000"]]);
   const { plan: zurueck, fehler } = hin(plan);
+  assert.ok(!("lueckenOk" in f) && !("ueberbrueckung" in f) && !("ausgabenImBedarf" in f), "Überbrückung und „enthalten oder dazu“ sind keine Einstellungen mehr");
   assert.deepEqual(fehler, []); assert.ok(gleich(zurueck, plan), "inhaltlich gleich");
+  assert.deepEqual([zurueck.ordnung, zurueck.lueckenOk, zurueck.ausgabenImBedarf, zurueck.ueberbrueckung], [ORDNUNG, false, false, 5], "der Zins für einen Fehlbetrag bleibt, wie er gespeichert war");
   assert.deepEqual(zurueck.werte.map((w) => [w.id, w.art, w.stand]).sort(), plan.werte.map((w) => [w.id, w.art, w.stand]).sort(), "Kennungen und Stichtage bleiben");
   assert.deepEqual(zurueck.schulden.map((k) => [k.id, k.objekt]).sort(), [["k1", "w1"], ["k2", "w2"]]);
   assert.deepEqual(zurueck.einnahmen.filter((e) => e.objekt).map((e) => [e.name, e.objekt]).sort(), [["Miete Haus", "w1"], ["Miete Wohnung", "w2"]]);
@@ -99,15 +101,15 @@ test("Prüfungen: fertige Sätze, mit Fehlern wird nicht gespeichert", () => {
 test("Umstellung: ein Plan der Fassung 0.8 wird zu Monat und Jahr", () => {
   const p = ausSpeicher(planV08(), HEUTE);
   assert.equal(p.v, 2); assert.deepEqual(p.personen, [{ name: "", geburt: "1969-01" }]); assert.equal(p.ende, "2064-12"); assert.equal(p.beginn, "2026-12");
-  assert.deepEqual(p.phasen, [{ ab: "2019-01", betrag: 5000 }, { ab: "2036-01", betrag: 4000 }]);
+  assert.deepEqual(p.phasen, [{ ab: "2019-01", betrag: 4700 }, { ab: "2036-01", betrag: 3700 }], "die feste Ausgabe von 300 € steckt nicht mehr im Betrag, sie kommt dazu");
   assert.deepEqual(p.einnahmen.map((e) => [e.name, e.ab, e.bis, e.objekt, e.art]), [["Miete", "2019-01", null, null, "einkunft"], ["Rente", "2036-01", null, null, "rente"], ["Lohn", "2019-01", "2029-12", null, "einkunft"]]);
   assert.deepEqual(p.ausgaben, [{ name: "Versicherung", betrag: 300, bis: "2039-12", objekt: null, art: "versicherung" }]);
   assert.deepEqual(p.einmal.map((e) => [e.name, e.am]), [["Dach", "2029-01"], ["Erbe", "2032-01"], ["Schon vorbei", "2027-01"]], "was im heutigen Alter oder früher fällig war, fällt in den nächsten Monat");
   assert.deepEqual(p.schulden.map((k) => [k.id, k.ende, k.objekt, k.tilgungAus ?? null, k.anschluss?.abloesung ?? null]), [["k1", "2032-03", null, null, "2040-01"], ["k2", "2035-06", null, AKTIEN, null]]);
   assert.deepEqual(p.werte.map((w) => [w.id, w.art, w.verkauf, w.liquide]), [["w1", "immobilie", "2050-01", false], ["w2", "auszahlung", "2034-01", false], ["w3", "wert", null, true]], "die Police mit Verkaufsmonat steht jetzt bei den Versicherungen");
-  assert.equal(p.ordnung, 2);
+  assert.equal(p.ordnung, ORDNUNG);
   assert.deepEqual(p.klassen, { XX0000000003: ANLEIHEN }); assert.deepEqual(p.namen, { "depot:…0004": "Hauptdepot" }); assert.deepEqual(p.korrektur, { ab: "2026-01-01", bis: "2026-06-30", betrag: 11500 });
-  assert.equal(p.schwankungen.aktien, 18); assert.equal(p.inflation, 2); assert.equal(p.istRechnung, "netto"); assert.equal(p.ausgabenImBedarf, true);
+  assert.equal(p.schwankungen.aktien, 18); assert.equal(p.inflation, 2); assert.equal(p.istRechnung, "netto"); assert.equal(p.ausgabenImBedarf, false);
   // der umgestellte Plan geht fehlerfrei durch das Formular und rechnet
   const { plan, fehler } = planAusForm(formAusPlan(p), HEUTE, p);
   assert.deepEqual(fehler, []); assert.ok(gleich(plan, p));
@@ -123,7 +125,7 @@ test("Einordnung in die Themen: nach dem Namen, ohne die Rechnung zu ändern, un
   alt.werte.push({ id: "w5", art: "wert", name: "Rentenversicherung Max", klasse: "Sonstiges", wert: 15000, stand: "2026-12", verkauf: "2034-01", kosten: 0, liquide: false },
     { id: "w6", art: "wert", name: "LV ohne Termin", klasse: "Sonstiges", wert: 9000, stand: "2026-12", verkauf: null, kosten: 0, liquide: false });
   const neu = ordne(alt, HEUTE);
-  assert.equal(neu.ordnung, 2);
+  assert.equal(neu.ordnung, ORDNUNG); assert.equal(rechnetUm(alt), false, "die festen Ausgaben kamen schon dazu: keine Beträge ändern sich");
   assert.deepEqual(neu.einnahmen.map((e) => [e.name, e.art ?? null]), [["Miete Haus", null], ["Miete Wohnung", null], ["Rente Max", "rente"], ["Rente Erika", "rente"], ["Gehalt", "einkunft"]], "Mieten an einer Immobilie bleiben, was sie sind");
   assert.deepEqual(neu.ausgaben.map((a) => [a.name, a.art]), [["Krankenversicherung", "versicherung"], ["Verein", "ausgabe"], ["LV2 Erika", "versicherung"]]);
   assert.deepEqual(neu.einmal.map((e) => e.name), ["Dach", "Erbe", "Versicherung erstattet"], "nur künftige Einnahmen werden zur Auszahlung");
@@ -144,6 +146,30 @@ test("Einordnung in die Themen: nach dem Namen, ohne die Rechnung zu ändern, un
   assert.deepEqual(fehler, []); assert.ok(gleich(plan, neu));
   assert.deepEqual(f.einnahmen.map((e) => e.name), ["Gehalt"]); assert.deepEqual(f.ausgaben.map((e) => e.name), ["Verein"]);
   assert.deepEqual(f.versicherungen.map((v) => [v.name, v.beitrag, v.auszahlung, v.verkauf]), [["Police Muster", "", "66.000", "2038-09"], ["Rentenversicherung Max", "", "", "2034-01"], ["LV Muster Erika", "", "52.000", "2036-07"], ["Krankenversicherung", "640", "", ""], ["LV2 Erika", "90", "", ""]]);
+});
+
+test("Fixe Ausgaben und Geld zum Leben: der Betrag der Stufen wird um die festen Ausgaben gekürzt, die bisher darin steckten", () => {
+  // bisher „enthalten“: 4.200 € samt 640 € Krankenversicherung und 60 € Verein
+  const alt = musterPlan({ ordnung: 2, ausgabenImBedarf: true, lueckenOk: true, ausgaben: [{ name: "Krankenversicherung", betrag: 640, bis: null, objekt: null, art: "versicherung" }, { name: "Verein", betrag: 60, bis: null, objekt: null, art: "ausgabe" }] });
+  assert.equal(rechnetUm(alt), true);
+  const neu = ordne(alt, HEUTE);
+  assert.deepEqual(neu.phasen, [{ ab: null, betrag: 3500 }, { ab: "2038-04", betrag: 2900 }]);
+  assert.deepEqual([neu.ordnung, neu.ausgabenImBedarf, neu.lueckenOk], [ORDNUNG, false, false]); assert.deepEqual(neu.einnahmen, alt.einnahmen, "ein Plan mit Themen wird nicht noch einmal nach Namen sortiert");
+  assert.equal(rechnetUm(neu), false); assert.deepEqual(ordne(neu, HEUTE), neu);
+  // dieselbe Hochrechnung: keine feste Ausgabe endet, also derselbe Bedarf in jedem Monat
+  const runde = (r) => r.jahre.map((z) => z.map((x) => Math.round(x * 100) / 100));
+  assert.deepEqual(runde(rechne({ ...muster(), plan: neu })), runde(rechne({ ...muster(), plan: alt })));
+  // endet eine feste Ausgabe mitten in einer Stufe, sinkt der Bedarf jetzt von da an um ihren Betrag (vorher blieb er gleich)
+  const mitEnde = { ...alt, ausgaben: [{ ...alt.ausgaben[0], bis: "2030-12" }, alt.ausgaben[1]] }, um = ordne(mitEnde, HEUTE);
+  assert.deepEqual(um.phasen, [{ ab: null, betrag: 3500 }, { ab: "2038-04", betrag: 3540 }], "zur zweiten Stufe läuft nur noch der Verein");
+  const a = rechne({ ...muster(), plan: mitEnde }), b = rechne({ ...muster(), plan: um }), bedarf = (r, jahr) => r.jahre.find((z) => z[0] === jahr)[3];
+  assert.ok(Math.abs(bedarf(a, 2029) - bedarf(b, 2029)) < 1, "bis zum Ende der Ausgabe gleich"); assert.ok(bedarf(a, 2032) - bedarf(b, 2032) > 12 * 640, "danach um die Ausgabe niedriger");
+  assert.ok(Math.abs(bedarf(a, 2040) - bedarf(b, 2040)) < 1, "ab der zweiten Stufe wieder gleich");
+  // ein Betrag unter den festen Ausgaben wird nicht negativ; ohne feste Ausgaben ändert sich nichts
+  assert.deepEqual(ordne({ ...alt, phasen: [{ ab: null, betrag: 500 }] }, HEUTE).phasen, [{ ab: null, betrag: 0 }]);
+  const ohne = musterPlan({ ordnung: 2, ausgabenImBedarf: true, ausgaben: [] }); assert.equal(rechnetUm(ohne), false); assert.deepEqual(ordne(ohne, HEUTE).phasen, ohne.phasen);
+  // was die Einstellungen speichern, wird nie wieder umgerechnet
+  const { plan: gespeichert } = planAusForm(formAusPlan(neu), HEUTE, neu); assert.equal(rechnetUm(gespeichert), false); assert.ok(gleich(ordne(gespeichert, HEUTE), neu));
 });
 
 test("Versicherungen: Beitrag und Auszahlung in einer Karte; der Beitrag endet mit der Auszahlung", () => {

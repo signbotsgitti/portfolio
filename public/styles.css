@@ -251,91 +251,108 @@ button { font: inherit; color: inherit; }
 .schalter { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 4px; color: var(--tusche-2); font-size: 0.875rem; }
 
 /* ---------- Einstellungen ----------
-   Raster: höchstens zwei Felder nebeneinander, alle Felder 48 px hoch, Beschriftung in eigener Zeile über dem Feld,
-   Hinweis in eigener Zeile darunter. Nichts hat eine feste Breite außer dem Knopf zum Entfernen (44 px) und der
-   Spalte für Prozentwerte; alles andere teilt sich die Breite und darf schrumpfen (min-width: 0). */
-.thema { font: 600 1.75rem/1.1 var(--font-eng); margin: 8px 0 12px; }
+   Raster: Alles sitzt auf vier gleich breiten Spalten mit 8 px Abstand. Ein Feld nimmt eine bis vier davon (b1 bis b4);
+   so passen die Breiten von Zeile zu Zeile zusammen, auch wenn in einer Zeile vier Felder stehen und in der nächsten
+   eines. Felder sind 40 px hoch, die Beschriftung steht in einer eigenen Zeile darüber, Hinweise in einer Zeile darunter.
+   Nichts hat eine feste Breite; alles darf schrumpfen (min-width: 0) und kürzt notfalls mit Auslassungspunkten. */
+.thema { font: 600 1.5rem/1.1 var(--font-eng); margin: 6px 0 8px; }
+.seite-einstellungen .feld { padding: 10px 0 6px; }
+.seite-einstellungen .feld > header { margin-bottom: 8px; }
+.seite-einstellungen .feld h2 { font: 600 1.125rem/1.2 var(--font-eng); }
+.seite-einstellungen .klein.oben { margin-bottom: 8px; }
 
-.f { display: block; min-width: 0; margin: 0 0 12px; }
-.bez { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; color: var(--tusche-2); font: 500 0.8125rem/1.3 var(--font); }
-.alter { flex: none; font-weight: 400; white-space: nowrap; }
-.bez2 { display: block; margin-bottom: 4px; color: var(--tusche); font: 500 1rem/1.3 var(--font); overflow-wrap: anywhere; }
-.hin { display: block; margin: 0 0 10px; color: var(--tusche-2); font: 400 0.8125rem/1.35 var(--font); }
-.bez2 .hin { margin: 0; }
+.zeile { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: end; margin: 0 0 8px; }
+.zeile.mitte { align-items: center; }
+.zeile > * { min-width: 0; }
+.b1 { grid-column: span 1; } .b2 { grid-column: span 2; } .b3 { grid-column: span 3; } .b4 { grid-column: span 4; }
+.paar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.f { display: block; min-width: 0; margin: 0; }
+.bez { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin: 0 0 3px; color: var(--tusche-2); font: 500 0.75rem/1.25 var(--font); white-space: nowrap; }
+.bez > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bez > .alter { flex: none; font-weight: 400; }
+p.bez { margin: 2px 0 4px; color: var(--tusche); }
+.hin { display: block; margin: 0 0 8px; color: var(--tusche-2); font: 400 0.75rem/1.35 var(--font); }
+.textzelle { display: block; color: var(--tusche); font: 500 0.875rem/1.25 var(--font); overflow-wrap: anywhere; }
+.textzelle .hin { margin: 0; }
+.nurtext { display: flex; align-items: center; height: 40px; font: 500 1rem/1.25 var(--font); }
+.zeile.spalten { margin-bottom: 2px; }
+.zeile.spalten .bez { display: block; margin: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; }
 
 .eingabe.ein {
-  display: block; width: 100%; min-width: 0; max-width: 100%; height: 48px; margin: 0; padding: 0 10px;
-  border: 1px solid var(--tusche-2); border-radius: 4px; background-color: var(--feld); color: var(--tusche);
-  font: 500 1rem/1.25 var(--font); letter-spacing: 0; text-align: left;
+  display: block; width: 100%; min-width: 0; max-width: 100%; height: 40px; margin: 0; padding: 0 8px;
+  border: 1px solid var(--tusche-2); border-radius: 3px; background-color: var(--feld); color: var(--tusche);
+  font: 500 1rem/1.25 var(--font); letter-spacing: 0; text-align: left; text-overflow: ellipsis;
 }
 .eingabe.ein::placeholder { color: var(--tusche-2); opacity: 0.7; font-weight: 400; letter-spacing: 0; }
+.b1 > .eingabe.ein[inputmode="decimal"] { text-align: right; }
 select.eingabe.ein {
-  -webkit-appearance: none; appearance: none; padding-right: 28px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
+  -webkit-appearance: none; appearance: none; padding-right: 20px; overflow: hidden; white-space: nowrap; cursor: pointer;
   background-image: linear-gradient(45deg, transparent 50%, var(--tusche-2) 50%), linear-gradient(135deg, var(--tusche-2) 50%, transparent 50%);
-  background-position: right 15px center, right 10px center; background-size: 5px 5px; background-repeat: no-repeat;
+  background-position: right 11px center, right 7px center; background-size: 4px 4px; background-repeat: no-repeat;
 }
 select.eingabe.ein.leer { color: var(--tusche-2); font-weight: 400; }
 select.eingabe.ein option { color: var(--tusche); font-weight: 400; }
 
-.zeile { display: grid; gap: 10px; align-items: end; margin: 0 0 12px; }
-.zeile > * { min-width: 0; }
-.zeile .f, .f > .zeile { margin-bottom: 0; }
-.zeile.eins { grid-template-columns: minmax(0, 1fr); }
-.zeile.zwei { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.zeile.kopf { grid-template-columns: minmax(0, 1fr) 44px; gap: 4px; align-items: center; }
-.zeile.ziel { grid-template-columns: minmax(0, 1fr) 6.5rem; align-items: center; margin-bottom: 8px; }
-.zeile.prozent { grid-template-columns: minmax(0, 1fr) 6.5rem; align-items: center; }
-.zeile.prozent .bez2 { margin-bottom: 0; }
-.mit-einheit { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; gap: 6px; align-items: center; color: var(--tusche-2); }
-.mit-einheit .ein { text-align: right; }
-.rund.weg { width: 44px; height: 48px; margin: 0; border-radius: 4px; }
-
-/* Karte: ein Kästchen je Eintrag; Mieten und Kredite einer Immobilie stehen darin als Absätze mit Haarlinie */
-.karte { border: 1px solid var(--linie); border-radius: 4px; background: var(--blatt); padding: 12px 12px 0; margin: 0 0 12px; }
-.karte h3 { font: 600 1rem/1.3 var(--font); margin: 4px 0 12px; padding-top: 12px; border-top: 1px solid var(--linie-stark); }
-.posten { border-top: 1px solid var(--linie); padding-top: 12px; }
+/* Karte: ein Kästchen je Eintrag, oben eine Kopfzeile (was es ist, rechts das Entfernen); Mieten und Kredite einer
+   Immobilie stehen darin als Absätze mit Haarlinie */
+.karte { border: 1px solid var(--linie); border-radius: 4px; background: var(--blatt); padding: 10px 10px 2px; margin: 0 0 8px; }
+.k-kopf { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin: -2px 0 6px; color: var(--tusche); font: 600 0.8125rem/1.2 var(--font); }
+.k-kopf .x { flex: none; display: grid; place-items: center; width: 44px; height: 36px; margin: -6px -10px -6px 0; border: 0; background: none; color: var(--tusche-2); cursor: pointer; }
+.k-kopf .x svg { width: 18px; height: 18px; }
+.posten > .k-kopf { color: var(--tusche-2); font-weight: 500; }
+.karte h3 { font: 600 0.8125rem/1.3 var(--font); margin: 2px 0 8px; padding-top: 8px; border-top: 1px solid var(--linie-stark); }
+.posten { border-top: 1px solid var(--linie); padding-top: 8px; }
 .karte h3 + .posten { border-top: 0; padding-top: 0; }
-.mehr { margin: -4px 0 8px; }
-.mehr > summary { display: flex; align-items: center; min-height: 44px; color: var(--blau); font: 600 0.875rem/1.3 var(--font); cursor: pointer; }
-.mehr[open] > summary { margin-bottom: 4px; }
-.textknopf { border: 0; background: none; padding: 4px 0; color: var(--blau); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.knopf.schmal { width: 100%; min-height: 44px; padding: 0 14px; margin: 0 0 12px; font-weight: 500; }
-.knopf.schmal svg { width: 18px; height: 18px; }
-.karte .angaben { margin: -4px 0 12px; }
+.mehr { margin: -4px 0 6px; }
+.mehr > summary { display: flex; align-items: center; min-height: 32px; color: var(--blau); font: 600 0.8125rem/1.3 var(--font); cursor: pointer; }
+.textknopf { border: 0; background: none; padding: 2px 0; color: var(--blau); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.knopf.schmal { width: 100%; min-width: 0; min-height: 36px; padding: 0 10px; margin: 0 0 8px; font: 500 0.875rem/1.2 var(--font); }
+.zeile > .knopf.schmal { margin: 0; }
+.knopf.schmal svg { width: 16px; height: 16px; }
+.karte .angaben { margin: -2px 0 8px; font-size: 0.875rem; }
+.karte .angaben div { padding: 5px 0; }
 .karte .angaben div:last-child { border-bottom: 0; }
 .karte > .hin:first-child { margin-top: -2px; }
-p.bez { margin: 0 0 6px; }
-.seite-einstellungen .feld { padding: 14px 0 12px; }
-.seite-einstellungen .feld > header { margin-bottom: 12px; }
+.karte .satz, .karte .schritte { font-size: 0.875rem; margin-bottom: 8px; }
+.tab.ziel { margin-bottom: 6px; }
+.tab.ziel td:first-child { min-width: 0; white-space: nowrap; }
 
-/* Unterer Teil, fest: Meldung, die zehn Themen als Kacheln in zwei Spalten, ganz unten Verwerfen und Speichern */
+/* Unterer Teil, fest: Meldung, die zehn Themen als Kacheln auf demselben Raster aus vier Spalten (die letzten beiden
+   doppelt breit), ganz unten Verwerfen und Speichern */
 .unten {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; gap: 8px;
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; gap: 6px;
   background: var(--blatt); border-top: 1.5px solid var(--linie-stark);
-  padding: 8px max(18px, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 10px) max(18px, env(safe-area-inset-left));
+  padding: 6px max(18px, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 8px) max(18px, env(safe-area-inset-left));
 }
-.unten .wirkung { min-height: 1.35em; color: var(--tusche-2); font: 400 0.8125rem/1.35 var(--font); }
+.unten .wirkung { min-height: 1.35em; color: var(--tusche-2); font: 400 0.75rem/1.35 var(--font); }
 .unten .wirkung.fehler { color: var(--schlecht); font-weight: 500; }
-.kacheln { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.kacheln { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .kacheln button {
-  min-width: 0; min-height: 40px; padding: 2px 8px; border: 1px solid var(--tusche-2); border-radius: 4px; background: var(--blatt); color: var(--tusche);
-  font: 500 0.9375rem/1.15 var(--font-eng); text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
+  min-width: 0; height: 34px; padding: 0 2px; border: 1px solid var(--tusche-2); border-radius: 3px; background: var(--blatt); color: var(--tusche);
+  font: 500 clamp(0.6875rem, 3.07vw, 0.75rem)/1.1 var(--font-eng); text-align: center; overflow: hidden; cursor: pointer;
 }
+.kacheln button.breit { grid-column: span 2; }
 .kacheln [aria-current="true"] { background: var(--tusche); border-color: var(--tusche); color: var(--papier); font-weight: 600; }
-.unten .knoepfe { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding-top: 8px; border-top: 1px solid var(--linie); }
-.unten .knopf { min-width: 0; min-height: 46px; padding: 0 8px; }
-body.mit-unten #app { padding-bottom: calc(var(--unten-h, 380px) + 28px); } /* die Höhe des unteren Teils meldet die Steuerung */
-html:has(body.mit-unten) { scroll-padding-bottom: calc(var(--unten-h, 380px) + 16px); }
-@media (max-height: 700px) { .kacheln button { min-height: 36px; } }
+.unten .knoepfe { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding-top: 6px; border-top: 1px solid var(--linie); }
+.unten .knopf { min-width: 0; min-height: 42px; padding: 0 8px; }
+body.mit-unten #app { padding-bottom: calc(var(--unten-h, 250px) + 24px); } /* die Höhe des unteren Teils meldet die Steuerung */
+html:has(body.mit-unten) { scroll-padding-bottom: calc(var(--unten-h, 250px) + 12px); }
 @media (min-width: 40rem) {
   .unten { left: 50%; right: auto; transform: translateX(-50%); width: 34rem; border: 1.5px solid var(--linie-stark); border-bottom: 0; padding-left: 18px; padding-right: 18px; }
 }
-@media (max-height: 560px) and (min-width: 30rem) { /* Handy quer: fünf Kacheln nebeneinander über die ganze Breite, damit oben Platz bleibt */
-  .unten { left: 0; right: 0; width: auto; transform: none; border-width: 1.5px 0 0; padding-left: max(18px, env(safe-area-inset-left)); padding-right: max(18px, env(safe-area-inset-right)); gap: 6px; }
-  .kacheln { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .kacheln button { min-height: 34px; }
-  .unten .knoepfe { padding-top: 6px; }
-  .unten .knopf { min-height: 40px; }
+@media (max-width: 23.4rem) { /* sehr schmale Schirme: weniger Rand, damit das Jahr in einer Viertelspalte lesbar bleibt */
+  body.mit-unten #app { padding-left: 12px; padding-right: 12px; }
+  .unten { padding-left: 12px; padding-right: 12px; }
+  .seite-einstellungen .karte { padding-left: 8px; padding-right: 8px; }
+  .seite-einstellungen .eingabe.ein { padding-left: 6px; padding-right: 6px; }
+  .seite-einstellungen select.eingabe.ein { padding-left: 4px; padding-right: 14px; background-position: right 8px center, right 4px center; }
+  .k-kopf .x { margin-right: -8px; }
+}
+@media (max-height: 560px) and (min-width: 30rem) { /* Handy quer: alle zehn Kacheln in einer Reihe über die ganze Breite, damit oben Platz bleibt */
+  .unten { left: 0; right: 0; width: auto; transform: none; border-width: 1.5px 0 0; padding-left: max(18px, env(safe-area-inset-left)); padding-right: max(18px, env(safe-area-inset-right)); }
+  .kacheln { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+  .kacheln button, .kacheln button.breit { grid-column: span 1; height: 30px; font-size: 0.6875rem; }
+  .unten .knopf { min-height: 36px; }
 }
 
 /* ---------- Leiste der Abteilungen ---------- */
@@ -409,7 +426,7 @@ dialog#blatt::backdrop { background: var(--schatten); }
 }
 #toast.sichtbar { opacity: 1; transform: translate(-50%, 0); }
 body.mit-leiste #toast { bottom: calc(env(safe-area-inset-bottom) + 72px); }
-body.mit-unten #toast { bottom: calc(var(--unten-h, 380px) + 12px); }
+body.mit-unten #toast { bottom: calc(var(--unten-h, 250px) + 12px); }
 .beschaeftigt .knopf, .beschaeftigt .rund { pointer-events: none; }
 
 @media (min-width: 40rem) {

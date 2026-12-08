@@ -139,7 +139,7 @@ export function faelle(plan) {
   };
   const inflation = (d) => { const p = kopie(); p.inflation = (p.inflation ?? 0) + d; return p; };
   return [
-    { id: "bedarf+", name: "Bedarf +10 %", plan: bedarf(1.1) }, { id: "bedarf-", name: "Bedarf −10 %", plan: bedarf(0.9) },
+    { id: "bedarf+", name: "Leben +10 %", plan: bedarf(1.1) }, { id: "bedarf-", name: "Leben −10 %", plan: bedarf(0.9) },
     { id: "rendite-", name: "Rendite −1 Punkt", plan: rendite(-1) }, { id: "rendite+", name: "Rendite +1 Punkt", plan: rendite(1) },
     { id: "inflation+", name: "Inflation +1 Punkt", plan: inflation(1) },
   ];

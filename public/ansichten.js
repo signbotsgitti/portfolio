@@ -62,8 +62,8 @@ function reichweiteVon(r, real = true) {
   const l = r.luecken[0];
   if (l) {
     const mehr = r.luecken.length > 1 ? ` Danach ${r.luecken.length === 2 ? "folgt eine weitere Lücke" : `folgen ${r.luecken.length - 1} weitere Lücken`}.` : "";
-    return { urteil: `<span class="urteil achtung">${icon("i-up")}${r.plan.lueckenOk ? "Überbrückt" : "Lücke"} ab ${monatJahr(l.von)}</span>`,
-      satz: `Das Vermögen reicht bis ${bis}, aber ${l.von === l.bis ? `im ${monatJahr(l.von)}` : `von ${monatJahr(l.von)} bis ${monatJahr(l.bis)}`} fehlen flüssige Mittel: bis zu ${eur(fehlbetrag(l, r.inflation > 0 && real))}${kk}.${mehr}${r.plan.lueckenOk ? " Die Lücken werden überbrückt." : ""}` };
+    return { urteil: `<span class="urteil achtung">${icon("i-up")}Lücke ab ${monatJahr(l.von)}</span>`,
+      satz: `Das Vermögen reicht bis ${bis}, aber ${l.von === l.bis ? `im ${monatJahr(l.von)}` : `von ${monatJahr(l.von)} bis ${monatJahr(l.bis)}`} fehlen flüssige Mittel: bis zu ${eur(fehlbetrag(l, r.inflation > 0 && real))}${kk}.${mehr}` };
   }
   return { urteil: `<span class="urteil gut">${icon("i-check")}Reicht bis ${bis}</span>`, satz: `Mit dem Plan reicht das Vermögen ohne Lücke bis ${bis}.` };
 }
@@ -82,7 +82,7 @@ function htmlErfolgPlan(stand, z) {
   if (!z?.erfolg) return `<p class="satz wartet">Die Verläufe werden gerechnet …</p>`;
   const e = z.erfolg, r = ergebnis(stand);
   return `<p class="satz">In ${quoteText(e.quote)} von 100 Verläufen reicht das Vermögen bis ${monatJahr(r.ende)}.</p>
-    <dl class="angaben"><div><dt>ohne Lücke</dt><dd>${qt(e.ohneLuecke)}</dd></div><div><dt>mit Lücke, die überbrückt wird</dt><dd>${qt(e.mitLuecke)}</dd></div><div><dt>Vermögen aufgebraucht</dt><dd>${qt(e.aufgebraucht)}</dd></div></dl>
+    <dl class="angaben"><div><dt>ohne Lücke</dt><dd>${qt(e.ohneLuecke)}</dd></div><div><dt>mit zeitweiser Lücke</dt><dd>${qt(e.mitLuecke)}</dd></div><div><dt>Vermögen aufgebraucht</dt><dd>${qt(e.aufgebraucht)}</dd></div></dl>
     ${e.lueckeJedesZehnte ? `<p class="klein">In jedem zehnten Verlauf beginnt eine Lücke schon ${monatJahr(e.lueckeJedesZehnte)}.</p>` : ""}`;
 }
 function htmlErfolgTabelle(stand, z) {
@@ -241,8 +241,8 @@ export function htmlEntnahmen(stand, heute) {
     <section class="feld"><header><h2>Ist gegen Plan</h2>${ip.urteil}</header>${ip.html}</section>
     <section class="feld"><header><h2>Deckt die Rendite die Entnahmen?</h2></header>${deckung}${ausblick}</section>
     <section class="feld"><header><h2>Ausgaben und Einnahmen im Monat</h2></header>
-      <div class="tab-rahmen"><table class="tab eng"><thead><tr><th>Zeitpunkt</th><th class="r">Bedarf</th>${mitFest ? `<th class="r">fest</th>` : ""}${mitRaten ? `<th class="r">Raten</th>` : ""}<th class="r">Einnahmen</th><th class="r">Portfolio</th></tr></thead><tbody>${stufen}</tbody></table></div>
-      <p class="klein">In € pro Monat${r.inflation > 0 ? ", in heutiger Kaufkraft" : ""}.${r.festModus === "enthalten" && r.festAnzahl ? " Die festen Ausgaben sind im Bedarf enthalten." : ""}</p>
+      <div class="tab-rahmen"><table class="tab eng"><thead><tr><th>Zeitpunkt</th><th class="r">Leben</th>${mitFest ? `<th class="r">fest</th>` : ""}${mitRaten ? `<th class="r">Raten</th>` : ""}<th class="r">Einnahmen</th><th class="r">Portfolio</th></tr></thead><tbody>${stufen}</tbody></table></div>
+      <p class="klein">In € pro Monat${r.inflation > 0 ? ", in heutiger Kaufkraft" : ""}.${r.festModus === "enthalten" && r.festAnzahl ? " Die festen Ausgaben sind im Betrag zum Leben enthalten." : " Leben: der Betrag aus den Zielen, über die fixen Ausgaben hinaus."}</p>
       ${einnahmen ? `<h3>Einnahmen</h3><ul class="liste">${einnahmen}</ul>` : ""}
       ${feste ? `<h3>Feste Ausgaben</h3><ul class="liste">${feste}</ul>` : ""}</section>
     <section class="feld"><header><h2>Entnahmen je Monat</h2><span class="rechts">${eur(r.abfluss)}</span></header>
@@ -362,16 +362,16 @@ export function zeileBeiPunkt(svg, clientX, stand) {
 function htmlLuecke(stand, r, real = true) {
   if (!r.luecken.length) return "";
   const kk = r.inflation > 0 && real, betrag = eur(fehlbetrag(r.luecken[0], kk)) + (r.inflation > 0 ? (kk ? " in heutiger Kaufkraft" : " in künftigen Euro") : "");
-  const w = wegeFuerLuecke(stand), L = w.luecke, ok = r.plan.lueckenOk;
+  const w = wegeFuerLuecke(stand), L = w.luecke;
   const da = r.objekte.filter((o) => o.monat === null || o.monat > L.von).map((o) => `${esc(o.name)}${o.monat ? ` (${o.art === "auszahlung" ? "Auszahlung" : "Verkauf"} ${monatJahr(o.monat)})` : ""}`);
-  const wirkung = (x) => (x.art === "ueberbruecken" ? "" : `<span class="unter">${x.aufgebrauchtAb !== null ? "danach wäre das Vermögen später aufgebraucht" : x.lueckeAb === null ? "danach ohne Lücke" : "schließt diese Lücke, eine spätere bleibt"}</span>`);
-  const wege = w.wege.filter((x) => !(ok && x.art === "ueberbruecken")).map((x, i) => `<li><span class="name">${esc(x.titel)}${wirkung(x)}</span><button class="umschalter" type="button" data-akt="weg" data-weg="${i}">Übernehmen</button></li>`).join("");
+  const wirkung = (x) => `<span class="unter">${x.aufgebrauchtAb !== null ? "danach wäre das Vermögen später aufgebraucht" : x.lueckeAb === null ? "danach ohne Lücke" : "schließt diese Lücke, eine spätere bleibt"}</span>`;
+  const wege = w.wege.map((x, i) => `<li><span class="name">${esc(x.titel)}${wirkung(x)}</span><button class="umschalter" type="button" data-akt="weg" data-weg="${i}">Übernehmen</button></li>`).join("");
   return `<section class="feld luecke"><header><h2>Lücke</h2><span class="rechts">${monatJahr(L.von)}</span></header>
-      <p class="satz">${L.von === L.bis ? `Im ${monatJahr(L.von)} fehlen` : `Von ${monatJahr(L.von)} bis ${monatJahr(L.bis)} fehlen`} flüssige Mittel, ${L.von === L.bis ? betrag : `am meisten im ${monatJahr(L.maxAm)}: ${betrag}`}.${da.length ? ` Noch da: ${da.join(", ")}.` : " Weitere Werte zum Verkaufen gibt es nicht."}${ok ? " Im Plan steht: wird überbrückt." : ""}</p>
+      <p class="satz">${L.von === L.bis ? `Im ${monatJahr(L.von)} fehlen` : `Von ${monatJahr(L.von)} bis ${monatJahr(L.bis)} fehlen`} flüssige Mittel, ${L.von === L.bis ? betrag : `am meisten im ${monatJahr(L.maxAm)}: ${betrag}`}.${da.length ? ` Noch da: ${da.join(", ")}.` : " Weitere Werte zum Verkaufen gibt es nicht."}</p>
       <ul class="liste wege">${wege}</ul></section>`;
 }
 /** Die Wege zur gezeigten Lücke (für die Steuerung: „Übernehmen“). */
-export const wegeZurLuecke = (stand) => wegeFuerLuecke(stand)?.wege.filter((x) => !(ergebnis(stand).plan.lueckenOk && x.art === "ueberbruecken")) ?? [];
+export const wegeZurLuecke = (stand) => wegeFuerLuecke(stand)?.wege ?? [];
 
 /** Inhalt des Abschnitts „Vorschläge“ (kommt nachträglich vom Rechner im Hintergrund). */
 function htmlVorschlaege(stand, z) {
@@ -379,9 +379,9 @@ function htmlVorschlaege(stand, z) {
   if (!z?.vorschlaege) return `<p class="satz wartet">Die Varianten werden gerechnet …</p>`;
   const liste = z.vorschlaege.liste, r = ergebnis(stand);
   if (!liste.length) return `<p class="satz">Es gibt keine Variante, die die Lücke schließt.</p>`;
-  const art = (x) => (x.art === "bruecke" ? "Der Plan bleibt, die Lücke wird überbrückt." : x.art === "bedarf" ? `Ohne Lücke, mit ${eur(x.bedarf)} Bedarf im Monat.` : "Ohne Lücke, der Bedarf bleibt.");
+  const art = (x) => (x.art === "bedarf" ? `Ohne Lücke, mit ${eur(x.bedarf)} zum Leben im Monat.` : "Ohne Lücke, der Betrag zum Leben bleibt.");
   const nurBedarf = liste.every((x) => x.art === "bedarf");
-  return `<p class="satz">${nurBedarf ? "Der Bedarf lässt sich mit den vorhandenen Werten nicht halten. So kommt ihr ihm am nächsten:" : "So lässt sich der Bedarf decken, geordnet nach der Erfolgsquote:"}</p>
+  return `<p class="satz">${nurBedarf ? "Der Betrag zum Leben lässt sich mit den vorhandenen Werten nicht halten. So kommt ihr ihm am nächsten:" : "So lässt er sich halten, geordnet nach der Erfolgsquote:"}</p>
     <ol class="vorschlaege">${liste.map((x, i) => `<li><h3>Erfolgsquote ${qt(x.quote)}</h3>
       <p class="werte">${art(x)} In ${qt(x.ohneLuecke)} der Verläufe entsteht keine Lücke. Vermögen ${monatJahr(r.ende)}: ${eur(x.ende)}${r.inflation > 0 ? " in heutiger Kaufkraft" : ""}.</p>
       <ul class="schritte">${x.schritte.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
@@ -438,7 +438,7 @@ export function htmlPlan(stand, alleJahre, real = true, zufall = null, sicht = "
 
   return `<h1 class="titel">Plan</h1><p class="untertitel">Hochrechnung bis ${monatJahr(r.ende)}</p>
     <section class="feld"><header><h2>Reichweite</h2>${rw.urteil}</header>
-      <p class="satz">${rw.satz} Ohne Lücke möglich wären etwa ${eur(r.nachhaltigMonat)} Bedarf im Monat${mitInflation ? " in heutiger Kaufkraft" : ""}.</p>
+      <p class="satz">${rw.satz} Ohne Lücke möglich wären etwa ${eur(r.nachhaltigMonat)} zum Leben im Monat${mitInflation ? " in heutiger Kaufkraft" : ""}.</p>
       ${mitInflation ? `<p class="schalter"><span>${kaufkraft ? "Werte in heutiger Kaufkraft" : "Werte in künftigen Euro"}</span><button class="umschalter" type="button" data-akt="kaufkraft" aria-pressed="${kaufkraft}">${kaufkraft ? "In künftigen Euro zeigen" : "In heutiger Kaufkraft zeigen"}</button></p>` : ""}
       <p class="schalter"><span>${nachKlassen ? "Vermögen nach Assetklassen" : "Vermögen mit Bandbreite"}</span><button class="umschalter" type="button" data-akt="plan-sicht" aria-pressed="${nachKlassen}">${nachKlassen ? "Bandbreite zeigen" : "Assetklassen zeigen"}</button></p>
       <svg class="verlauf" data-zeichnung="verlauf" data-sicht="${nachKlassen ? "klassen" : "band"}" role="img" aria-label="${nachKlassen ? "Vermögen über die Jahre, je Assetklasse eine Linie; die Werte stehen in der Liste darunter" : "Vermögen über die Jahre mit Bandbreite"}"></svg>

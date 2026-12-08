@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 const basis = JSON.parse(readFileSync(new URL("./fixtures/stand-basis.json", import.meta.url), "utf8"));
 export const AKTIEN = "Aktien & Aktienfonds", ANLEIHEN = "Anleihen", IMMO = "Immobilien", KONTEN = "Konten (Liquidität)";
 export function musterPlan(aenderung = {}) {
-  return { v: 2, ordnung: 2, beginn: "2026-12", personen: [{ name: "Max", geburt: "1969-03" }, { name: "Erika", geburt: "1972-09" }], ende: "2066-12", reihenfolge: "konten_zuerst",
+  return { v: 2, ordnung: 3, beginn: "2026-12", personen: [{ name: "Max", geburt: "1969-03" }, { name: "Erika", geburt: "1972-09" }], ende: "2066-12", reihenfolge: "konten_zuerst",
     renditeAllgemein: 5, renditen: { aktien: 7, anleihen: 4, geldmarkt: 2.5, gold: 4, immobilien: 2.5, sonstiges: 0, konten: 0 }, schwankungen: {}, inflation: 2.5, ueberbrueckung: 5, steuer: 0, lueckenOk: false,
     phasen: [{ ab: null, betrag: 4200 }, { ab: "2038-04", betrag: 3600 }],
     einnahmen: [{ name: "Miete Haus", ab: null, bis: null, betrag: 1250, steigerung: null, objekt: "w1", person: null }, { name: "Miete Wohnung", ab: null, bis: null, betrag: 780, steigerung: null, objekt: "w2", person: null },

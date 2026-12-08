@@ -4,11 +4,11 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encrypt, decrypt, toB64, fromB64, KENNWORT_LEN } from "./lib/crypto.js";
 import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, eur, fehlbetrag, monatJahr as monatText } from "./lib/stand.js";
-import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, gleich, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
+import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
-import { htmlEinstellungen, htmlUnten, zeigeThema, themaVon, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
+import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -26,7 +26,7 @@ const S = {
   keys: null,       // { aes, token }
   stand: null, rev: 0, updatedAt: null,   // Bankdaten vom Surface
   plan: null, planRev: 0,                 // Einstellungen der App (null: noch keine, dann gilt der Plan im Stand)
-  planAlt: false,                         // der Plan stammt aus der vorigen Fassung und ist nur umgerechnet, noch nicht neu gespeichert
+  planAlt: false,                         // der Plan ist beim Laden umgerechnet und noch nicht neu gespeichert: "v08" (frühere Fassung) | "bedarf" (feste Ausgaben aus dem Betrag gelöst) | false
   wirk: null,                             // Stand mit angewendeten Einstellungen; damit wird gerechnet und angezeigt
   online: navigator.onLine,
   meldung: null, sperrText: null, gemerkt: true,
@@ -92,7 +92,8 @@ async function uebernimmStand(row, speichern) {
 }
 async function uebernimmPlan(row, speichern) {
   const roh = JSON.parse(await decrypt(S.keys.aes, "plan", row.data));
-  S.plan = ausSpeicher(roh, planTag()); S.planAlt = (roh?.v2 ?? roh)?.v !== 2;
+  const abgelegt = roh?.v2 ?? roh;
+  S.plan = ausSpeicher(roh, planTag()); S.planAlt = abgelegt?.v !== 2 ? "v08" : rechnetUm(abgelegt) ? "bedarf" : false;
   S.planRev = row.rev;
   if (speichern) LS.set("plan", { rev: row.rev, data: row.data });
   setzeWirk();
@@ -151,7 +152,7 @@ async function lade(manuell) {
 
 function abmelden(text = null) {
   LS.del("key"); LS.del("stand"); LS.del("plan");
-  Object.assign(S, { keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
+  Object.assign(S, { keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
   if (S.tab === "einstellungen") S.tab = S.vorher;
   schliesseBlatt();
   render();
@@ -206,12 +207,13 @@ function aktualisiereAktion() {
   const dirty = fehler.length > 0 || !gleich(plan, basisPlan()) || S.form.startNeu === "ja";
   vw.disabled = !dirty; sp.disabled = (!dirty && !S.planAlt) || fehler.length > 0; // ein umgerechneter Plan lässt sich auch unverändert speichern
   wirkung.classList.toggle("fehler", fehler.length > 0);
+  const r = fehler.length ? null : ergebnis(wirksam(S.stand, plan));
   if (fehler.length) wirkung.textContent = fehler[0] + (fehler.length > 1 ? ` (und ${fehler.length - 1} weitere)` : "");
-  else {
-    const r = ergebnis(wirksam(S.stand, plan));
-    wirkung.textContent = (dirty ? "Noch nicht gespeichert. " : "")
+  else wirkung.textContent = (dirty ? "Noch nicht gespeichert. " : "")
       + (r.aufgebrauchtAb ? `Vermögen aufgebraucht ${monatText(r.aufgebrauchtAb)}.` : r.lueckeAb ? `Lücke ab ${monatText(r.lueckeAb)}.` : `Reicht ohne Lücke bis ${monatText(r.ende)}.`);
-  }
+  // Übersicht unter „Ziele“: Einnahmen, fixe Ausgaben, Geld zum Leben und die Entnahme, die sich daraus ergibt
+  const uebersicht = $("[data-ziel-uebersicht]");
+  if (uebersicht) uebersicht.innerHTML = htmlZielUebersicht(r);
   passeUntenAn();
 }
 /** Der untere Teil steht fest über der Seite; die Seite hält unten so viel Platz frei, wie er hoch ist. */
@@ -358,7 +360,7 @@ function geraetInfo() {
     ["Hochgeladen", S.updatedAt ? ortszeit(S.updatedAt) : "–"],
     ["Surface-Programm", st?.programm ? `Version ${String(st.programm).split(" ")[0]}` : "–"],
     ["App", `Version ${VERSION}`],
-  ], umgestellt: S.planAlt, startplan: staende.length > 0,
+  ], umgestellt: S.planAlt || null, startplan: staende.length > 0,
   projekt: [["Beginn", plan?.beginn ? monatText(plan.beginn) : "–"], ["Startplan", staende.length ? `vom ${datum(staende[0].d)}` : "entsteht beim Speichern"], ["Planstände", String(staende.length)]] };
 }
 
@@ -402,7 +404,9 @@ function htmlKopf() {
     if (vorbei.length) hinweise += `<p class="hinweis">Im Plan vorbei: ${vorbei.map((x) => `${x.art === "auszahlung" ? "Auszahlung" : "Verkauf"} ${esc(x.name)} (${monatText(x.monat)})`).join(", ")}. ${vorbei.length === 1 ? "Der Wert zählt" : "Die Werte zählen"} nicht mehr mit. In den Einstellungen entfernen, samt Krediten und Mieten, oder den Monat ändern.</p>`;
     if (r.hinweise.length) hinweise += `<p class="hinweis">Vertragsende vorbei: ${r.hinweise.map((x) => `${esc(x.name)} (${monatText(x.monat)})`).join(", ")}. Die Restschuld gilt als im nächsten Monat fällig. In den Einstellungen entfernen oder das Vertragsende ändern.</p>`;
   }
-  if (S.planAlt && st && S.tab !== "einstellungen") hinweise += `<p class="hinweis">Neue Fassung der App: Der Plan ist umgerechnet. Bitte in den Einstellungen prüfen und speichern.</p>`;
+  if (S.planAlt && st && S.tab !== "einstellungen") hinweise += S.planAlt === "bedarf"
+    ? `<p class="hinweis">Neue Fassung der App: Die festen Ausgaben kommen jetzt zum Betrag zum Leben dazu; euer Betrag ist entsprechend gekürzt. Bitte in den Einstellungen unter „Ziele“ prüfen und speichern.</p>`
+    : `<p class="hinweis">Neue Fassung der App: Der Plan ist umgerechnet. Bitte in den Einstellungen prüfen und speichern.</p>`;
   if (!S.gemerkt) hinweise += `<p class="hinweis">Dieses Gerät kann das Kennwort nicht speichern (privater Modus?). Es wird beim nächsten Öffnen wieder gebraucht.</p>`;
   const offen = S.tab === "einstellungen";
   return `<header class="kopf"><p class="stand">${zeile}</p>
@@ -484,11 +488,11 @@ document.addEventListener("click", async (e) => {
   else if (akt === "weg") {
     // ein Weg, die Lücke zu schließen: mit dem geänderten Plan in die Einstellungen
     const w = S.wirk ? wegeZurLuecke(S.wirk)[Number(el.dataset.weg)] : null;
-    if (w) uebernimmVariante(w.plan, w.art === "senken" || w.art === "ueberbruecken" ? "ziele" : "immobilien", w.titel, w.id ?? null);
+    if (w) uebernimmVariante(w.plan, w.art === "senken" ? "ziele" : "immobilien", w.titel, w.id ?? null);
   }
   else if (akt === "vorschlag") {
     const v = zufall()?.vorschlaege?.liste[Number(el.dataset.nr)];
-    if (v) uebernimmVariante(v.plan, v.art === "verkauf" ? "immobilien" : "ziele", v.art === "bruecke" ? "Lücken werden überbrückt" : `${v.schritte.length} ${v.schritte.length === 1 ? "Änderung" : "Änderungen"}`, v.art === "verkauf" ? geaendertesObjekt(v.plan) : null);
+    if (v) uebernimmVariante(v.plan, v.art === "verkauf" ? "immobilien" : "ziele", `${v.schritte.length} ${v.schritte.length === 1 ? "Änderung" : "Änderungen"}`, v.art === "verkauf" ? geaendertesObjekt(v.plan) : null);
   }
   else if (akt === "kaufkraft") { const y = window.scrollY; S.kaufkraft = !S.kaufkraft; render(); window.scrollTo(0, y); }
   else if (akt === "einstellungen") oeffneEinstellungen();
