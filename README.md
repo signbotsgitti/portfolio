@@ -9,7 +9,7 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 1.8 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 1.9 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Konten und Depots
@@ -20,7 +20,8 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     klappt ihre Einträge auf, ein Tipp auf einen Eintrag öffnet seine Eingabe. Immobilien: je Immobilie Wert, Mieteinnahme
     und Darlehen, darunter die Summen; ein Tipp öffnet die Eingabe.
   - **Versicherungen:** drei Arten. „Nur Beitrag“ (Haftpflicht), „mit Auszahlung“ (der Plan rechnet mit der erwarteten Auszahlung)
-    und „mit Rente“ (ab dem Rentenbeginn eine Einnahme ohne Steigerung, bis dahin der Beitrag; kein Wert im Vermögen). Verträge
+    und „mit Rente“ (ab dem Rentenbeginn eine Einnahme ohne Steigerung, bis dahin der Beitrag; kein Wert im Vermögen;
+    die Rente steht unter „Renten“ mit dem Vermerk „aus Versicherung“ und wird nur am Vertrag geändert). Verträge
     lassen sich als Textblock einfügen („Textblock einfügen“, Aufbau siehe `fuegeVersicherungenEin` in `public/lib/plan.js`).
   - **Ziele:** Feste Ausgaben, Versicherungsbeiträge und Kreditraten sind die fixen Ausgaben; eingetragen wird nur, was
     darüber hinaus zum Leben gebraucht wird (in Stufen). Eine Übersicht zeigt je Zeitpunkt Einnahmen, fixe Ausgaben,

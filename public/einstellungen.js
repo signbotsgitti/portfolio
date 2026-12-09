@@ -262,7 +262,10 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
     `${liste(f.einnahmen).map((e, i) => htmlEinnahme("einnahmen", e, i, f, "einkunft", mieteWahl)).join("")}${einmal("zufluss")}`,
     `<div class="zeile">${dazu("einnahmen", "Einkunft", "einnahme").replace("schmal", "schmal b2")}${dazu("einmal", "Einmalige Einnahme", "zufluss").replace("schmal", "schmal b2")}</div>`);
   const renten = mitUebersicht("renten",
-    htmlUebersicht(f, "renten", liste(f.renten).map((x, i) => laufend("renten", x, i)), [], { leerText: "Noch keine Rente eingetragen.", mitKuenftigem: true }),
+    // dazu, nicht änderbar, die Renten aus Versicherungen der Art „mit Rente“: ein Tipp führt zum Vertrag unter „Versicherungen“
+    htmlUebersicht(f, "renten", [...liste(f.renten).map((x, i) => laufend("renten", x, i)),
+      ...liste(f.versicherungen).map((x, i) => [x, i]).filter(([x]) => x.art === "rente").map(([x, i]) => ({ pfad: `versicherungen${T}${i}`, name: x.name, betrag: leseZahl(x.rente), laeuft: laeuft(x.verkauf, ""), endet: false, person: x.person,
+        notiz: ["aus Versicherung", !leer(x.verkauf) && leseMonat(x.verkauf) > jetzt ? `ab ${mon(x.verkauf)}` : ""].filter(Boolean).join(", ") }))], [], { leerText: "Noch keine Rente eingetragen.", mitKuenftigem: true }),
     liste(f.renten).map((e, i) => htmlEinnahme("renten", e, i, f, "rente")).join(""), dazu("renten", "Rente hinzufügen", "einnahme"));
 
   // ---- Ausgaben
@@ -404,7 +407,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
     ${teil("ausgaben", "Ausgaben", offenThema === "ausgaben" ? "" : "Im Monat, ohne Kreditraten und Versicherungsbeiträge. Antippen zeigt die Einträge.", ausgaben)}
     ${teil("versicherungen", "Versicherungen", offenThema === "versicherungen" ? "" : "Beiträge im Monat, und was ein Vertrag später auszahlt oder als Rente bringt. Antippen zeigt die Einträge.", versicherungen)}
     ${teil("immobilien", "Immobilien", offenThema === "immobilien" ? "Beim Verkauf endet die Miete, die Kredite werden aus dem Erlös getilgt." : "Wert, Mieteinnahme und Darlehen je Immobilie. Antippen öffnet die Eingabe.", immobilien)}
-    ${teil("renten", "Renten", offenThema === "renten" ? "" : "Netto im Monat, auch was erst später beginnt. Antippen zeigt die Einträge.", renten)}
+    ${teil("renten", "Renten", offenThema === "renten" ? "" : "Netto im Monat, auch was erst später beginnt. Renten aus Versicherungen stehen mit dabei und werden dort geändert. Antippen zeigt die Einträge.", renten)}
     ${teil("konten", "Konten und Depots", "", konten)}
     ${teil("werte", "Sonstige Werte", offenThema === "werte" ? "" : "Werte außerhalb von Konten, Depots und Immobilien, und Kredite ohne Immobilie. Antippen zeigt die Einträge.", werte)}
     ${teil("annahmen", "Annahmen", "", annahmen)}

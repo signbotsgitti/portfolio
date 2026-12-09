@@ -8,7 +8,7 @@ import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, pl
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "1.8.0";
+const VERSION = "1.9.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -485,6 +485,8 @@ document.addEventListener("click", async (e) => {
     // zurück aus der Eingabe: die Gruppe des Eintrags ist aufgeklappt (auch wenn er eben neu zugeordnet wurde)
     const zurueckVon = akt === "zur-uebersicht" ? S.offen : null;
     S.form = leseForm($("#app")); S.offen = akt === "karte-auf" ? el.dataset.karte : null;
+    // die Karte kann in einem anderen Thema stehen (Rente aus einer Versicherung): dann dorthin wechseln
+    const themaKarte = S.offen ? themaDerKarte(S.form, S.offen) : null; if (themaKarte) S.thema = themaKarte;
     const gruppe = zurueckVon ? gruppeDerKarte(S.form, zurueckVon) : null; if (gruppe) S.auf.add(gruppe);
     render(); window.scrollTo(0, 0);
   } else if (akt === "einfuegen-auf" || akt === "einfuegen-zu") {
