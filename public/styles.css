@@ -325,6 +325,8 @@ select.eingabe.ein option { color: var(--tusche); font-weight: 400; }
 .ug[aria-expanded="true"] .uz-pfeil { transform: rotate(90deg); }
 .ug.us { cursor: default; border-top: 2px solid var(--tusche); }
 .ug-inhalt { padding-left: 12px; }
+.einfuege-text { display: block; width: 100%; min-height: 7.5rem; margin: 0 0 6px; padding: 8px 10px; border: 1px solid var(--linie-stark); border-radius: 4px; background: var(--feld); color: var(--tusche); font: 400 1rem/1.35 ui-monospace, Menlo, Consolas, monospace; resize: vertical; }
+.karte.einfuegen { margin-top: 10px; }
 .rendite .rz { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 0; padding: 5px 0; border-top: 1px solid var(--linie); font: 400 0.9375rem/1.3 var(--font); }
 .rendite .rz > span { min-width: 0; overflow-wrap: anywhere; }
 .rendite .rz b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }

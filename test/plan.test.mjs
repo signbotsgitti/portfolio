@@ -1,6 +1,7 @@
 // Einstellungen: Formular hin und zurück, Prüfungen, Umstellung alter Pläne, Planstände.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { fuegeVersicherungenEin, leereVersicherung } from "../public/lib/plan.js";
 import { formAusPlan, planAusForm, gleich, ausSpeicher, fuerSpeicher, ausStand, ordne, rechnetUm, ORDNUNG, wirksam, mitStand, vorhersage, leseMonat, leseZahl, leseTag, zeigeTag, alterIn, zeigeMonat, MAX_STAENDE } from "../public/lib/plan.js";
 import { rechne, alsV2 } from "../public/lib/rechnung.js";
 import { muster, musterPlan, planV08, AKTIEN, ANLEIHEN, IMMO } from "./_muster.mjs";
@@ -236,7 +237,7 @@ test("Versicherungen und feste Ausgaben: die Art sagt die Karte, die Person dien
   const f4 = formAusPlan(mitVertrag.plan).versicherungen[0];
   assert.deepEqual([f4.vBeginn, f4.vStand, f4.garantie, f4.rente, f4.renteGarantie], ["1988-04", "2024-06", "48.000", "260,5", "210"]);
   assert.ok(gleich(planAusForm(formAusPlan(mitVertrag.plan), HEUTE, mitVertrag.plan).plan, mitVertrag.plan)); assert.ok(!gleich(mitVertrag.plan, plan));
-  assert.equal(JSON.stringify(rechne(muster(), mitVertrag.plan).jahre), JSON.stringify(rechne(muster(), hin(plan, (f) => f).plan).jahre));
+  assert.equal(JSON.stringify(rechne({ ...muster(), plan: mitVertrag.plan }).jahre), JSON.stringify(rechne({ ...muster(), plan: hin(plan, (f) => f).plan }).jahre));
   assert.ok(!("vertrag" in hin(plan, (f) => f).plan.werte.find((w) => w.art === "auszahlung")));
   for (const [feld, wert, text] of [["vBeginn", "2031-01", "Vertragsbeginn: Der Monat liegt in der Zukunft"], ["vStand", "2031-01", "Stand des Rückkaufswerts: Der Monat liegt in der Zukunft"], ["garantie", "abc", "garantierte Auszahlung"]])
     assert.ok(hin(plan, (f) => { f.versicherungen[0][feld] = wert; return f; }).fehler.some((t) => t.includes(text)), text);
@@ -296,4 +297,62 @@ test("gleich: Reihenfolge, Stichtage und Planstände zählen nicht, Inhalte scho
   b.werte.find((w) => w.id === "w1").verkauf = "2050-01"; assert.ok(!gleich(a, b));
   const c = musterPlan(); c.lueckenOk = true; assert.ok(!gleich(a, c));
   assert.deepEqual(alsV2(a, HEUTE), a, "ein Plan der Fassung 2 bleibt, wie er ist");
+});
+
+test("Versicherung mit Rente: Einnahme ab Rentenbeginn, Beitrag bis dahin, kein Wert im Vermögen", () => {
+  const plan = musterPlan();
+  const mit = hin(plan, (f) => { f.versicherungen.push({ ...leereVersicherung(), art: "rente", name: "Rentenvertrag Erika", person: "1", beitrag: "100", verkauf: "2031-12", rente: "240,50", renteGarantie: "225,40", wert: "27.000", vStand: "2025-03", vBeginn: "2006-07" }); return f; });
+  assert.deepEqual(mit.fehler, []);
+  const e = mit.plan.einnahmen.find((x) => x.name === "Rentenvertrag Erika"), a = mit.plan.ausgaben.find((x) => x.name === "Rentenvertrag Erika");
+  assert.deepEqual(e, { name: "Rentenvertrag Erika", ab: "2031-12", bis: null, betrag: 240.5, steigerung: 0, objekt: null, person: 1, art: "rente", vertrag: { id: "v1", beginn: "2006-07", stand: "2025-03", rueckkauf: 27000, renteGarantie: 225.4 } });
+  assert.deepEqual(a, { name: "Rentenvertrag Erika", betrag: 100, bis: "2031-11", objekt: null, art: "versicherung", person: 1, vertrag: "v1" });
+  assert.equal(mit.plan.werte.length, plan.werte.length);   // kein Wert: der Vertrag zählt nicht zum Vermögen
+  // Formular: steht bei den Versicherungen, nicht bei den Renten; „Beitrag endet“ bleibt leer (endet mit dem Rentenbeginn)
+  const f2 = formAusPlan(mit.plan), v = f2.versicherungen.find((x) => x.name === "Rentenvertrag Erika");
+  assert.equal(f2.renten.length, formAusPlan(plan).renten.length); assert.ok(!f2.ausgaben.some((x) => x.name === "Rentenvertrag Erika"));
+  assert.deepEqual([v.id, v.art, v.person, v.beitrag, v.beitragBis, v.verkauf, v.rente, v.renteGarantie, v.wert, v.vStand, v.vBeginn], ["v1", "rente", "1", "100", "", "2031-12", "240,5", "225,4", "27.000", "2025-03", "2006-07"]);
+  assert.equal(f2.versicherungen.filter((x) => x.name === "Rentenvertrag Erika").length, 1);
+  assert.ok(gleich(planAusForm(f2, HEUTE, mit.plan).plan, mit.plan));
+  // Rechnung: bis 11/2031 fließt der Beitrag ab, ab 12/2031 kommt die Rente, nominal gleichbleibend
+  const r0 = rechne({ ...muster(), plan: hin(plan).plan }), r1 = rechne({ ...muster(), plan: mit.plan });
+  const st = (r, m) => r.stufen.find((x) => x.monat === m);
+  assert.equal(r1.stufen[0].einnahmen, r0.stufen[0].einnahmen); assert.equal(r1.stufen[0].fest, r0.stufen[0].fest + 100);
+  assert.ok(st(r1, "2033-01").einnahmen > st(r0, "2033-01").einnahmen && st(r1, "2033-01").einnahmen <= st(r0, "2033-01").einnahmen + 240.5 + 1e-9);
+  assert.equal(st(r1, "2033-01").fest, st(r0, "2033-01").fest);
+  // eigenes Beitragsende bleibt stehen; zwei Verträge bekommen eigene Kennungen
+  const zwei = hin(mit.plan, (f) => { f.versicherungen.find((x) => x.art === "rente").beitragBis = "2029-06"; f.versicherungen.push({ ...leereVersicherung(), art: "rente", name: "Zweiter Rentenvertrag", verkauf: "2037-03", rente: "410" }); return f; });
+  assert.deepEqual(zwei.fehler, []);
+  assert.deepEqual(zwei.plan.einnahmen.filter((x) => x.vertrag).map((x) => x.vertrag.id).sort(), ["v1", "v2"]);
+  assert.equal(zwei.plan.ausgaben.find((x) => x.vertrag === "v1").bis, "2029-06"); assert.equal(formAusPlan(zwei.plan).versicherungen.find((x) => x.id === "v1").beitragBis, "2029-06");
+  assert.ok(!zwei.plan.ausgaben.some((x) => x.vertrag === "v2"));   // ohne Beitrag keine Ausgabe
+  // Pflichtangaben
+  const fehlt = hin(plan, (f) => { f.versicherungen.push({ ...leereVersicherung(), art: "rente", name: "Ohne Angaben" }); return f; }).fehler;
+  assert.ok(fehlt.some((t) => t.includes("Der Rentenbeginn fehlt")) && fehlt.some((t) => t.includes("Erwartete Rente eintragen")), fehlt.join(" | "));
+});
+
+test("Verträge aus einem Textblock einfügen", () => {
+  const f = formAusPlan(musterPlan()), vorher = f.versicherungen.length, vorhanden = f.versicherungen[0].name;
+  const block = JSON.stringify({ portfolio: "versicherungen", eintraege: [
+    { name: "Vertrag A", art: "auszahlung", person: "erika", beitrag: 120.25, ablauf: "2037-06", auszahlung: 61000, garantie: 54300, rente: 255.75, renteGarantie: 230, rueckkauf: 22450.6, stand: "03/2025", beginn: "2007-06" },
+    { name: "Vertrag B", art: "rente", person: "Erika", beitrag: 300.5, ablauf: "2038-01", rente: 540, renteGarantie: 420, rueckkauf: 0, stand: "2025-03", beginn: "2015-02" },
+    { name: "Vertrag C", beitrag: "6,75" },
+    { name: vorhanden.toUpperCase(), garantie: 50000 }] });
+  const e = fuegeVersicherungenEin(f, "```json\n" + block + "\n```");
+  assert.equal(e.fehler, null); assert.deepEqual(e.neu, ["Vertrag A", "Vertrag B", "Vertrag C"]); assert.deepEqual(e.geaendert, [vorhanden.toUpperCase()]);
+  assert.equal(e.form.versicherungen.length, vorher + 3); assert.equal(f.versicherungen.length, vorher);   // das alte Formular bleibt unberührt
+  const A = e.form.versicherungen.find((x) => x.name === "Vertrag A"), B = e.form.versicherungen.find((x) => x.name === "Vertrag B"), C = e.form.versicherungen.find((x) => x.name === "Vertrag C");
+  assert.deepEqual([A.art, A.person, A.beitrag, A.verkauf, A.auszahlung, A.garantie, A.rente, A.renteGarantie, A.wert, A.vStand, A.vBeginn], ["auszahlung", "1", "120,25", "2037-06", "61.000", "54.300", "255,75", "230", "22.450,6", "2025-03", "2007-06"]);
+  assert.deepEqual([B.art, B.person, B.verkauf, B.rente, B.wert, B.auszahlung], ["rente", "1", "2038-01", "540", "0", ""]);
+  assert.deepEqual([C.art, C.person, C.beitrag], ["beitrag", "", "6,75"]);
+  const alt = e.form.versicherungen[0]; assert.equal(alt.name, vorhanden); assert.equal(alt.garantie, "50.000"); assert.equal(alt.auszahlung, f.versicherungen[0].auszahlung); assert.equal(alt.id, f.versicherungen[0].id);
+  // das Ergebnis ist ein gültiger Plan
+  const p = planAusForm(e.form, HEUTE, musterPlan()); assert.deepEqual(p.fehler, []);
+  assert.equal(p.plan.einnahmen.find((x) => x.name === "Vertrag B").vertrag.rueckkauf, 0);
+  // typografische Anführungszeichen (vom Telefon), reine Liste
+  assert.equal(fuegeVersicherungenEin(f, '[{“name”: “Vertrag D”, “beitrag”: 12}]').neu[0], "Vertrag D");
+  // Fehler: Formular unverändert, verständliche Meldung
+  for (const [text, teil] of [["", "Kein Text"], ["{\"portfolio\":\"versicherungen\",\"eintraege\":[{\"name\":\"X\"", "kein vollständiger Textblock"], ["{\"a\":1}", "keine Versicherungen"], [JSON.stringify([{ beitrag: 5 }]), "Der Name fehlt"],
+    [JSON.stringify([{ name: "X", ablauf: "bald" }]), "Monat nicht lesbar"], [JSON.stringify([{ name: "X", beitrag: "viel" }]), "Zahl nicht lesbar"], [JSON.stringify([{ name: "X" }, { name: "x" }]), "zweimal"], [JSON.stringify([{ name: "X", art: "sonst" }]), "unbekannte Art"]]) {
+    const r = fuegeVersicherungenEin(f, text); assert.ok(r.fehler?.includes(teil), `${teil}: ${r.fehler}`); assert.equal(r.form, f);
+  }
 });

@@ -4,11 +4,11 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encrypt, decrypt, toB64, fromB64, KENNWORT_LEN } from "./lib/crypto.js";
 import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, eur, fehlbetrag, monatJahr as monatText } from "./lib/stand.js";
-import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
+import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -487,6 +487,19 @@ document.addEventListener("click", async (e) => {
     S.form = leseForm($("#app")); S.offen = akt === "karte-auf" ? el.dataset.karte : null;
     const gruppe = zurueckVon ? gruppeDerKarte(S.form, zurueckVon) : null; if (gruppe) S.auf.add(gruppe);
     render(); window.scrollTo(0, 0);
+  } else if (akt === "einfuegen-auf" || akt === "einfuegen-zu") {
+    // Feld für den Textblock mit Verträgen zeigen oder schließen
+    const feld = $("#app").querySelector("[data-einfuegen]"); if (!feld) return;
+    feld.hidden = akt === "einfuegen-zu";
+    if (!feld.hidden) { const t = feld.querySelector("textarea"); t.scrollIntoView({ block: "center" }); t.focus({ preventScroll: true }); } else feld.querySelector("textarea").value = "";
+  } else if (akt === "einfuegen") {
+    // Verträge aus dem Textblock ins Formular übernehmen (gültig erst mit „Speichern“)
+    const e = fuegeVersicherungenEin(leseForm($("#app")), $("#app").querySelector("[data-einfuegen] textarea")?.value ?? "");
+    if (e.fehler) { toast(e.fehler); return; }
+    S.form = e.form; S.offen = null;
+    S.auf.add("versicherungen|"); Object.values(S.form.personen ?? {}).forEach((_, i) => S.auf.add(`versicherungen|${i}`)); // alle Gruppen offen: das Eingefügte ist zu sehen
+    render(); window.scrollTo(0, 0);
+    toast([e.neu.length ? `${e.neu.length} neu` : "", e.geaendert.length ? `${e.geaendert.length} geändert` : ""].filter(Boolean).join(", ") + ". Gültig mit „Speichern“.");
   } else if (akt === "gruppe") {
     // Gruppe der Übersicht auf- oder zuklappen (ohne neu zu zeichnen)
     const auf = !S.auf.has(el.dataset.gruppe);
