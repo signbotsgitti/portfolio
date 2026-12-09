@@ -189,6 +189,16 @@ export function neueId(vorsatz, vorhandene) {
   for (let n = 1; ; n++) if (!da.has(`${vorsatz}${n}`)) return `${vorsatz}${n}`;
 }
 
+// Angaben zur Auszahlung eines Vertrags, der verrentet wird: Sie ruhen (die Rechnung nutzt sie nicht) und stehen so im Plan,
+// wie sie im Formular standen; geprüft werden sie erst wieder, wenn der Vertrag auf „wird ausgezahlt“ steht.
+const RUHEND = ["auszahlung", "garantie", "kosten", "klasse", "tilgt", "zins", "tilgung"];
+const ruhendForm = (k) => (k ? { ...Object.fromEntries(RUHEND.filter((n) => !leer(k[n])).map((n) => [n, String(k[n])])), ziele: (k.ziele ?? []).map((t) => ({ klasse: t.klasse ?? "", anteil: t.anteil ?? "" })) } : {});
+const ruhendPlan = (x) => {
+  const k = Object.fromEntries(RUHEND.filter((n) => !leer(x[n]) && !(n === "klasse" && x[n] === "Sonstiges")).map((n) => [n, String(x[n]).trim().slice(0, 60)]));
+  const ziele = Object.values(x.ziele ?? {}).filter((t) => !(leer(t?.klasse) && leer(t?.anteil))).slice(0, MAX_ZIELE).map((t) => ({ klasse: String(t.klasse ?? ""), anteil: String(t.anteil ?? "").trim().slice(0, 12) }));
+  if (ziele.length) k.ziele = ziele;
+  return Object.keys(k).length ? k : null;
+};
 /** Leere Formularzeile einer Versicherung. */
 export const leereVersicherung = () => ({ id: "", art: "beitrag", person: "", name: "", beitrag: "", beitragBis: "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [], vBeginn: "", vStand: "", garantie: "", rente: "", renteGarantie: "" });
 /**
@@ -229,8 +239,7 @@ export function fuegeVersicherungenEin(form, text) {
     const da = versicherungen.find((x) => gleichName(x.name, name));
     const ziel = da ?? { ...leereVersicherung(), name };
     Object.assign(ziel, werte, { art }, person === undefined ? {} : { person });
-    if (art !== "auszahlung") Object.assign(ziel, { auszahlung: "", garantie: "", kosten: "", tilgt: "", zins: "", tilgung: "", ziele: [] });
-    if (art === "beitrag") Object.assign(ziel, { wert: "", verkauf: "", vBeginn: "", vStand: "", rente: "", renteGarantie: "" });
+    if (art === "beitrag") Object.assign(ziel, { auszahlung: "", garantie: "", kosten: "", tilgt: "", zins: "", tilgung: "", ziele: [], wert: "", verkauf: "", vBeginn: "", vStand: "", rente: "", renteGarantie: "" });
     if (da) geaendert.push(name); else { versicherungen.push(ziel); neu.push(name); }
   }
   return { form: { ...form, versicherungen }, neu, geaendert, fehler: null };
@@ -286,7 +295,8 @@ export function formAusPlan(plan) {
       ...mitRente.map((x) => { const b = beitragRente.get(x.vertrag.id); return {
         id: x.vertrag.id, art: "rente", person: personForm(x.person ?? b?.person), name: x.name, beitrag: zeigeBetrag(b?.betrag ?? null), beitragBis: b && b.bis !== vormonat(x.ab) ? b.bis ?? "" : "", klasse: "Sonstiges",
         wert: zeigeBetrag(x.vertrag.rueckkauf ?? null), verkauf: x.ab ?? "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [],
-        vBeginn: x.vertrag.beginn ?? "", vStand: x.vertrag.stand ?? "", garantie: "", rente: zeigeBetrag(x.betrag), renteGarantie: zeigeBetrag(x.vertrag.renteGarantie ?? null) }; }),
+        ...ruhendForm(x.vertrag.kapital), // was zur Auszahlung eingetragen war, bleibt für das Umschalten erhalten
+        vBeginn: x.vertrag.beginn ?? "", vStand: x.vertrag.stand ?? "", garantie: x.vertrag.kapital?.garantie ?? "", rente: zeigeBetrag(x.betrag), renteGarantie: zeigeBetrag(x.vertrag.renteGarantie ?? null) }; }),
       ...ausgaben.filter((x) => x.art === "versicherung").map((x) => ({ id: "", art: "beitrag", person: personForm(x.person), name: x.name, beitrag: zeigeBetrag(x.betrag), beitragBis: x.bis ?? "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [], vBeginn: "", vStand: "", garantie: "", rente: "", renteGarantie: "" })),
     ],
     einmal: (plan.einmal ?? []).map((x) => ({ name: x.name, am: x.am ?? "", art: x.betrag < 0 ? "abfluss" : "zufluss", betrag: zeigeBetrag(Math.abs(x.betrag)), ziele: x.betrag < 0 ? [] : zieleForm(x.ziele), person: personForm(x.person) })),
@@ -401,6 +411,7 @@ export function planAusForm(f, heute, alt = null) {
       if (vertrag.beginn && vertrag.stand && vertrag.stand <= vertrag.beginn) fehler.push(`${was}: Der Stand des Rückkaufswerts liegt vor dem Vertragsbeginn.`);
       if (!leer(x.wert)) vertrag.rueckkauf = zahl(x.wert, `${was}, Rückkaufswert`, 0, 1e9);
       if (!leer(x.renteGarantie)) vertrag.renteGarantie = zahl(x.renteGarantie, `${was}, Rente garantiert`, 0, 1e6);
+      const kapital = ruhendPlan(x); if (kapital) vertrag.kapital = kapital;
       if (leer(x.rente)) fehler.push(`${was}: Erwartete Rente eintragen (der Plan rechnet damit).`);
       const e = { name: name(x.name), ab, bis: null, betrag: leer(x.rente) ? null : zahl(x.rente, `${was}, Rente erwartet`, 0, 1e6), steigerung: 0, objekt: null, person: personVon(x).person ?? null, art: "rente", vertrag };
       if (!e.name) fehler.push(`${was}: Name fehlt.`);

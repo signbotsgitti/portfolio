@@ -262,7 +262,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
     `${liste(f.einnahmen).map((e, i) => htmlEinnahme("einnahmen", e, i, f, "einkunft", mieteWahl)).join("")}${einmal("zufluss")}`,
     `<div class="zeile">${dazu("einnahmen", "Einkunft", "einnahme").replace("schmal", "schmal b2")}${dazu("einmal", "Einmalige Einnahme", "zufluss").replace("schmal", "schmal b2")}</div>`);
   const renten = mitUebersicht("renten",
-    // dazu, nicht änderbar, die Renten aus Versicherungen der Art „mit Rente“: ein Tipp führt zum Vertrag unter „Versicherungen“
+    // dazu, nicht änderbar, die Renten aus Versicherungen, die verrentet werden: ein Tipp führt zum Vertrag unter „Versicherungen“
     htmlUebersicht(f, "renten", [...liste(f.renten).map((x, i) => laufend("renten", x, i)),
       ...liste(f.versicherungen).map((x, i) => [x, i]).filter(([x]) => x.art === "rente").map(([x, i]) => ({ pfad: `versicherungen${T}${i}`, name: x.name, betrag: leseZahl(x.rente), laeuft: laeuft(x.verkauf, ""), endet: false, person: x.person,
         notiz: ["aus Versicherung", !leer(x.verkauf) && leseMonat(x.verkauf) > jetzt ? `ab ${mon(x.verkauf)}` : ""].filter(Boolean).join(", ") }))], [], { leerText: "Noch keine Rente eingetragen.", mitKuenftigem: true }),
@@ -278,8 +278,8 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
     `${feste}${einmal("abfluss")}`,
     `<div class="zeile">${dazu("ausgaben", "Feste Ausgabe", "ausgabe").replace("schmal", "schmal b2")}${dazu("einmal", "Einmalige Ausgabe", "abfluss").replace("schmal", "schmal b2")}</div>`);
 
-  // ---- Versicherungen: „nur Beitrag“ (Haftpflicht, Krankenversicherung) oder „mit Auszahlung“ (Lebensversicherung)
-  const ART_WAHL = [["beitrag", "nur Beitrag"], ["auszahlung", "mit Auszahlung"], ["rente", "mit Rente"]];
+  // ---- Versicherungen: „nur Beitrag“ (Haftpflicht, Krankenversicherung), „wird ausgezahlt“ oder „wird verrentet“ (Lebens- und Rentenversicherung)
+  const ART_WAHL = [["beitrag", "nur Beitrag"], ["auszahlung", "wird ausgezahlt"], ["rente", "wird verrentet"]];
   const versKarten = liste(f.versicherungen).map((w, i) => {
     const p = `versicherungen${T}${i}`, art = ["auszahlung", "rente"].includes(w.art) ? w.art : "beitrag", nurAus = art === "auszahlung" ? "" : " hidden";
     const artFeld = wahl(`${p}${T}art`, art, ART_WAHL, "Art der Versicherung");
@@ -288,6 +288,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
       ${mitPerson ? zeile(zelle(2, "Art", artFeld), zelle(2, "Zuordnung", wahl(`${p}${T}person`, w.person ?? "", personWahl(f), "Zuordnung der Versicherung"))) : zeile(zelle(4, "Art", artFeld)) + verdeckt(`${p}${T}person`, w.person ?? "")}
       ${zeile(zelle(2, "Beitrag € im Monat", zahlfeld(`${p}${T}beitrag`, w.beitrag, "Beitrag in € im Monat")), datum("Beitrag endet", `${p}${T}beitragBis`, w.beitragBis, "Ende des Beitrags"))}
       <div data-auszahlung-teil${art === "beitrag" ? " hidden" : ""}>
+        ${hin("Bietet der Vertrag beides, hier zwischen „wird ausgezahlt“ und „wird verrentet“ umschalten. Die Eingaben zur anderen Wahl bleiben erhalten.")}
         <h3 data-ablauf-titel>${art === "rente" ? "Rente" : "Auszahlung"}</h3>
         ${zeile(datum(art === "rente" ? "Rentenbeginn" : "Im Monat", `${p}${T}verkauf`, w.verkauf, "Auszahlung oder Rentenbeginn", { alter: true, personFeld: `${p}${T}person` }), datum("Vertragsbeginn", `${p}${T}vBeginn`, w.vBeginn, "Vertragsbeginn", { von: jahrHeute - 60, bis: jahrHeute }))}
         <div data-nur-auszahlung${nurAus}>
@@ -485,8 +486,8 @@ export function zeigeAbhaengiges(root, gewechselt = null) {
   const tilger = new Map(); // Kennung des Kredits -> Versicherungen, die ihn tilgen
   for (const box of root.querySelectorAll("[data-versicherung]")) {
     const p = box.dataset.versicherung, artV = wert(`${p}${T}art`), rente = artV === "rente", mit = artV === "auszahlung", ganz = box.querySelector("[data-auszahlung-teil]"), teil = box.querySelector("[data-zwischen]"), hinweis = box.querySelector("[data-zwischen-hinweis]");
-    if (!mit && gewechselt === el(`${p}${T}art`)) { // Art gewechselt: was nur zur Auszahlung gehört, entfällt; bei „nur Beitrag“ auch die Eckdaten des Vertrags
-      for (const n of ["auszahlung", "garantie", "kosten", "tilgt", "zins", "tilgung", ...(rente ? [] : ["verkauf", "wert", "vBeginn", "vStand", "rente", "renteGarantie"])]) leere(`${p}${T}${n}`);
+    if (!mit && !rente && gewechselt === el(`${p}${T}art`)) { // „nur Beitrag“ gewählt: Auszahlung, Rente und Eckdaten des Vertrags entfallen (zwischen Auszahlen und Verrenten bleibt alles stehen)
+      for (const n of ["auszahlung", "garantie", "kosten", "tilgt", "zins", "tilgung", "verkauf", "wert", "vBeginn", "vStand", "rente", "renteGarantie"]) leere(`${p}${T}${n}`);
       for (const x of ganz.querySelectorAll(`[data-f^="${CSS.escape(`${p}${T}ziele${T}`)}"]`)) x.value = "";
     }
     ganz.hidden = !mit && !rente;
@@ -494,11 +495,13 @@ export function zeigeAbhaengiges(root, gewechselt = null) {
     if (!mit && !rente) continue;
     ganz.querySelector("[data-ablauf-titel]").textContent = rente ? "Rente" : "Auszahlung";
     q("fm", `${p}${T}verkauf`).closest(".f").querySelector(".bez > span").textContent = rente ? "Rentenbeginn" : "Im Monat";
-    ganz.querySelector("[data-rente-hinweis]").textContent = rente ? "Im Monat. Der Plan rechnet ab dem Rentenbeginn mit der erwarteten Rente, ohne Steigerung." : "Im Monat, falls der Vertrag statt der Auszahlung eine Rente bietet. Nur für die Rendite.";
-    ganz.querySelector("[data-wert-hinweis]").textContent = rente ? "Nur für die Rendite. Im Plan zählt ein Vertrag mit Rente nicht zum Vermögen." : "Der Rückkaufswert zählt im Plan als heutiger Wert des Vertrags.";
+    ganz.querySelector("[data-rente-hinweis]").textContent = rente ? "Im Monat. Der Plan rechnet ab dem Rentenbeginn mit der erwarteten Rente, ohne Steigerung." : "Im Monat, falls der Vertrag statt der Auszahlung eine Rente bietet. Hier nur für die Rendite.";
+    ganz.querySelector("[data-wert-hinweis]").textContent = rente ? "Nur für die Rendite. Im Plan zählt ein Vertrag, der verrentet wird, nicht zum Vermögen." : "Der Rückkaufswert zählt im Plan als heutiger Wert des Vertrags.";
     if (rente) {
       zeigeRendite(box.querySelector("[data-rendite]"), { heute: tagHeute, beginn: leseMonat(wert(`${p}${T}vBeginn`), 1950), stand: leseMonat(wert(`${p}${T}vStand`)), rueckkauf: leseZahl(wert(`${p}${T}wert`)), beitrag: leseZahl(wert(`${p}${T}beitrag`)),
-        beitragBis: leseMonat(wert(`${p}${T}beitragBis`)), ablauf: leseMonat(wert(`${p}${T}verkauf`)), rente: leseZahl(wert(`${p}${T}rente`)), renteGarantie: leseZahl(wert(`${p}${T}renteGarantie`)), renteBis: leseMonat(wert("ende")), kosten: 0 }, leseZahl(wert("renditeAllgemein")), true);
+        beitragBis: leseMonat(wert(`${p}${T}beitragBis`)), ablauf: leseMonat(wert(`${p}${T}verkauf`)), rente: leseZahl(wert(`${p}${T}rente`)), renteGarantie: leseZahl(wert(`${p}${T}renteGarantie`)), renteBis: leseMonat(wert("ende")),
+        // zum Vergleich auch die Auszahlung, falls sie für die andere Wahl eingetragen ist
+        kapital: leseZahl(wert(`${p}${T}auszahlung`)), kapitalGarantie: leseZahl(wert(`${p}${T}garantie`)), kosten: leseZahl(wert(`${p}${T}kosten`)) }, leseZahl(wert("renditeAllgemein")), true);
       continue;
     }
     const am = leseMonat(wert(`${p}${T}verkauf`)), wahlKredit = el(`${p}${T}tilgt`);

@@ -330,6 +330,31 @@ test("Versicherung mit Rente: Einnahme ab Rentenbeginn, Beitrag bis dahin, kein 
   assert.ok(fehlt.some((t) => t.includes("Der Rentenbeginn fehlt")) && fehlt.some((t) => t.includes("Erwartete Rente eintragen")), fehlt.join(" | "));
 });
 
+test("Versicherung mit Wahlrecht: Umschalten zwischen Auszahlen und Verrenten verliert keine Eingaben", () => {
+  const plan = musterPlan(), aus = hin(plan, (f) => { Object.assign(f.versicherungen[0], { garantie: "48.000", rente: "250", renteGarantie: "210", kosten: "12", vBeginn: "2001-05", ziele: [{ klasse: AKTIEN, anteil: "60" }] }); return f; });
+  assert.deepEqual(aus.fehler, []);
+  const vorher = formAusPlan(aus.plan).versicherungen[0], wertId = vorher.id;
+  // verrenten: Einnahme statt Wert; die Angaben zur Auszahlung ruhen im Vertrag
+  const ver = hin(aus.plan, (f) => { f.versicherungen[0].art = "rente"; return f; });
+  assert.deepEqual(ver.fehler, []);
+  assert.ok(!ver.plan.werte.some((w) => w.id === wertId));
+  const e = ver.plan.einnahmen.find((x) => x.vertrag);
+  assert.equal(e.betrag, 250); assert.equal(e.ab, vorher.verkauf);
+  assert.deepEqual(e.vertrag.kapital, { auszahlung: vorher.auszahlung, garantie: "48.000", kosten: "12", ...(vorher.tilgt ? { tilgt: vorher.tilgt } : {}), ...(vorher.zins ? { zins: vorher.zins } : {}), ...(vorher.tilgung ? { tilgung: vorher.tilgung } : {}), ziele: [{ klasse: AKTIEN, anteil: "60" }] });
+  const fr = formAusPlan(ver.plan).versicherungen.find((x) => x.art === "rente");
+  for (const n of ["name", "beitrag", "verkauf", "auszahlung", "garantie", "kosten", "tilgt", "rente", "renteGarantie", "wert", "vBeginn"]) assert.equal(fr[n], vorher[n], n);
+  assert.deepEqual(fr.ziele, vorher.ziele);
+  assert.ok(gleich(planAusForm(formAusPlan(ver.plan), HEUTE, ver.plan).plan, ver.plan));
+  // zurück auf Auszahlen: derselbe Plan wie vorher (bis auf die Kennung des Werts)
+  const zurueck = hin(ver.plan, (f) => { f.versicherungen.find((x) => x.art === "rente").art = "auszahlung"; return f; });
+  assert.deepEqual(zurueck.fehler, []);
+  const ohneId = (p) => JSON.stringify({ w: p.werte.filter((w) => w.art === "auszahlung").map(({ id, stand, ...w }) => w), a: p.ausgaben.filter((a) => a.art === "versicherung").map(({ objekt, ...a }) => a).sort((x, y) => x.name.localeCompare(y.name)), e: p.einnahmen.length });
+  assert.equal(ohneId(zurueck.plan), ohneId(aus.plan));
+  // „nur Beitrag“ ist kein Umschalten: dort bleibt nur der Beitrag
+  const nur = hin(ver.plan, (f) => { Object.assign(f.versicherungen.find((x) => x.art === "rente"), { art: "beitrag" }); return f; });
+  assert.ok(!nur.plan.einnahmen.some((x) => x.vertrag) && nur.plan.ausgaben.some((a) => a.name === vorher.name && !a.vertrag && !a.objekt));
+});
+
 test("Verträge aus einem Textblock einfügen", () => {
   const f = formAusPlan(musterPlan()), vorher = f.versicherungen.length, vorhanden = f.versicherungen[0].name;
   const block = JSON.stringify({ portfolio: "versicherungen", eintraege: [
