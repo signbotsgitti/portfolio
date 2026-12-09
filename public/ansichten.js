@@ -81,6 +81,8 @@ function htmlTrio(z) {
   if (!z?.erfolg) return `<p class="klein satz wartet">Erfolgsquote ${WARTET}</p>`;
   return `<div class="trio ohne-linie">${AUSGANG(z.erfolg).map(([k, q, t]) => `<div><p class="wie">${qt(q)}</p><p class="was"><span class="farbe ${k}"></span>${t}</p></div>`).join("")}</div>`;
 }
+/** Überblick: die Erfolgsquote in einer Zeile, darunter die drei Ausgänge. */
+const htmlQuoteKurz = (z) => (z?.erfolg ? `<p class="quote-zeile"><span>Erfolgsquote</span><b>${qt(z.erfolg.quote)}</b></p>` : "") + htmlTrio(z);
 function htmlErfolgPlan(stand, z) {
   if (z?.fehler) return `<p class="satz">${OHNE}</p>`;
   if (!z?.erfolg) return `<p class="satz wartet">Die Verläufe werden gerechnet …</p>`;
@@ -106,7 +108,7 @@ function htmlLegende(r, z, mitKlassen = false) {
     r.luecken.length ? `<span class="eintrag"><span class="farbe luecke"></span>Lücke</span>` : ""].join("");
 }
 const ERFOLG_TEILE = {
-  trio: (stand, z) => htmlTrio(z), plan: htmlErfolgPlan, tabelle: htmlErfolgTabelle,
+  trio: (stand, z) => htmlQuoteKurz(z), plan: htmlErfolgPlan, tabelle: htmlErfolgTabelle,
   "legende-rw": (stand, z) => htmlLegende(ergebnis(stand), z), legende: (stand, z) => htmlLegende(ergebnis(stand), z, true), vorschlaege: (stand, z) => htmlVorschlaege(stand, z),
 };
 /** Trägt die Ergebnisse des Rechners in die schon gezeigte Seite ein (ohne sie neu aufzubauen). */
@@ -125,7 +127,7 @@ function grundText(e) {
 function htmlJahr(stand, heute, { titel, mitMonaten }) {
   const j = entnahmenJahr(stand), e = ueberblick(stand, heute).entnahmen;
   if (!j) return `<section class="feld"><header><h2>${titel(new Date().getFullYear())}</h2>${marke("offen", "i-dot", URTEIL.offen.text)}</header>
-    <p class="satz">Es gibt noch keine gezählten Entnahmen. Sie erscheinen, sobald das Programm auf dem Surface Buchungen gelesen hat.</p><p class="klein">${grundText(e)}</p></section>`;
+    <p class="satz">Es gibt noch keine gezählten Entnahmen. Sie erscheinen, sobald das Programm auf dem Surface Buchungen gelesen hat.</p>${mitMonaten ? `<p class="klein">${grundText(e)}</p>` : ""}</section>`;
   const ur = URTEIL[j.status === "offen" ? "beginnt" : j.status], d = j.differenz;
   const kern = Math.abs(d) < 0.5 ? "Genau im Plan" : d < 0 ? `${eur(-d)} unter Plan` : `${eur(d)} über Plan`;
   const seit = j.start > `${j.jahr}-01-01` ? ` Gezählt seit ${datum(j.start)}.` : "";
@@ -143,7 +145,7 @@ function htmlJahr(stand, heute, { titel, mitMonaten }) {
     ${monate}
     <div class="trio"><div><p class="was">Jahresplan</p><p class="wie">${eur(j.jahresplan)}</p></div><div><p class="was">Entnommen</p><p class="wie">${eur(j.ist)}</p></div>
       <div><p class="was">${j.frei >= 0 ? "Noch frei" : "Darüber"}</p><p class="wie${j.frei < 0 ? " minus" : ""}">${eur(Math.abs(j.frei))}</p></div></div>
-    <p class="klein">${grundText(e)}</p></section>`;
+    ${mitMonaten ? `<p class="klein">${grundText(e)}</p>` : ""}</section>`;
 }
 
 // ---------------------------------------------------------------- Überblick
@@ -170,9 +172,9 @@ export function htmlUeberblick(stand, heute, zufall = null) {
     <section class="feld"><header><h2>Reichweite</h2>${rw.urteil}</header>
       <p class="kern">${rw.kern}</p>
       <p class="satz">${rw.satz}</p>
-      <svg class="zeichnung" data-zeichnung="reichweite" role="img" aria-label="Vermögen nach Darlehen bis ${monatJahr(r.ende)}${r.inflation > 0 ? " in heutiger Kaufkraft" : ""}, mit Bandbreite der Verläufe"></svg>
+      <svg class="zeichnung" data-zeichnung="reichweite" role="img" aria-label="Vermögen nach Darlehen bis ${monatJahr(r.ende)}${r.inflation > 0 ? " in heutiger Kaufkraft" : ""}, mit Bandbreite der Verläufe; Ereignisse als Striche an der Zeitachse"></svg>
       <p class="legende" data-erfolg="legende-rw">${htmlLegende(r, zufall)}</p>
-      <div data-erfolg="trio" aria-live="polite">${htmlTrio(zufall)}</div>
+      <div data-erfolg="trio" aria-live="polite">${htmlQuoteKurz(zufall)}</div>
       ${r.luecken.length ? `<button class="umschalter breit" type="button" data-akt="tab" data-tab="plan" data-ziel="luecke">Lücke schließen: Wege ansehen</button>` : ""}
     </section>`;
 }
@@ -619,6 +621,8 @@ function zeichneReichweite(svg, stand, zufall, W) {
   for (let jj = Math.ceil((von + 0.01) / jeder) * jeder; jj < bis - jeder * 0.45; jj += jeder) if (jj - jahre[0] >= jeder * 0.6) jahre.push(jj);
   jahre.push(r.endeJahr);
   jahre.forEach((jj, i) => h += `<text class="${i === 0 ? "" : i === jahre.length - 1 ? "ende" : "mitte"}" x="${f1(i === 0 ? l : i === jahre.length - 1 ? W - re : X(jj))}" y="${H - 5}">${jj}</text>`);
+  // Ereignisse (Verkäufe, Auszahlungen, Tilgungen, Zahlungen) als kleine Striche an der Zeitachse; Einzelheiten stehen im Plan
+  for (const m of new Set([...r.verkaeufe, ...r.ereignisse].map((v) => v.monat))) { const x = X(Math.min(bis, Math.max(von, xIso(m)))); h += `<line class="marke-zeit" x1="${f1(x)}" y1="${f1(Y(0) - 7)}" x2="${f1(x)}" y2="${f1(Y(0))}"/>`; }
   h += achse;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.innerHTML = h;

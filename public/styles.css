@@ -266,6 +266,10 @@ button { font: inherit; color: inherit; }
 .zeichnung text.luecke-text { fill: var(--achtung); font-weight: 600; text-anchor: middle; }
 .zeichnung .planweg { fill: none; stroke: var(--messing-hell); stroke-width: 2; stroke-linejoin: round; }
 .zeichnung .leer-linie { stroke: var(--schlecht); stroke-width: 1.4; }
+.zeichnung .marke-zeit { stroke: var(--messing); stroke-width: 2; stroke-linecap: round; }
+.quote-zeile { display: flex; align-items: baseline; gap: 10px; margin: 16px 0 0; color: var(--tinte-2); font-size: 0.875rem; }
+.quote-zeile b { font: 400 1.5rem/1.1 var(--serif); color: var(--tinte); }
+.quote-zeile + .trio { margin-top: 10px; }
 
 .legende { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--tinte-2); font-size: 0.8125rem; margin: 6px 0 2px; }
 .legende .eintrag { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
