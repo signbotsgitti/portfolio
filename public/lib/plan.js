@@ -559,9 +559,9 @@ export function planAusForm(f, heute, alt = null) {
   const k = f.korrektur ?? {};
   if (!(leer(k.ab) && leer(k.bis) && leer(k.betrag))) {
     const ab = leseTag(k.ab), bis = leseTag(k.bis);
-    if (ab === null || bis === null) fehler.push("Konten und Depots, Korrektur: „von“ und „bis“ als Datum, zum Beispiel 01.01.2026, oder alle drei Felder leeren.");
-    else if (bis < ab) fehler.push("Konten und Depots, Korrektur: „bis“ liegt vor „von“.");
-    korrektur = { ab, bis, betrag: zahl(k.betrag, "Konten und Depots, Korrektur, Entnahmen", 0, 1e9) };
+    if (ab === null || bis === null) fehler.push("Banken, Korrektur: „von“ und „bis“ als Datum, zum Beispiel 01.01.2026, oder alle drei Felder leeren.");
+    else if (bis < ab) fehler.push("Banken, Korrektur: „bis“ liegt vor „von“.");
+    korrektur = { ab, bis, betrag: zahl(k.betrag, "Banken, Korrektur, Entnahmen", 0, 1e9) };
   }
   const klassen = {};
   for (const [isin, kl] of Object.entries(f.klassen ?? {})) if (KLASSEN.includes(kl) && kl !== KLASSEN[0]) klassen[isin] = kl;

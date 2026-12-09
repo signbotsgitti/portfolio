@@ -88,7 +88,7 @@ test("Prüfungen: fertige Sätze, mit Fehlern wird nicht gespeichert", () => {
   assert.equal(f1((f) => { f.versicherungen[0].verkauf = "-09"; return f; })[0], "Versicherung „Police Muster“, Auszahlung im Monat: Monat und Jahr wählen.", "nur der Monat gewählt");
   assert.deepEqual(f1((f) => { f.versicherungen[1].beitrag = ""; return f; }), ["Versicherung „Krankenversicherung“: Beitrag eintragen."]);
   assert.deepEqual(f1((f) => { f.versicherungen[0].beitragBis = "2030-01"; return f; }), ["Versicherung „Police Muster“: „Beitrag bis“ ohne Beitrag."]);
-  assert.deepEqual(f1((f) => { f.korrektur = { ab: "1.1.2026", bis: "2026", betrag: "100" }; return f; }), ["Konten und Depots, Korrektur: „von“ und „bis“ als Datum, zum Beispiel 01.01.2026, oder alle drei Felder leeren."]);
+  assert.deepEqual(f1((f) => { f.korrektur = { ab: "1.1.2026", bis: "2026", betrag: "100" }; return f; }), ["Banken, Korrektur: „von“ und „bis“ als Datum, zum Beispiel 01.01.2026, oder alle drei Felder leeren."]);
   assert.deepEqual(hin(musterPlan(), (f) => { f.korrektur = { ab: "1.1.2026", bis: "30.06.2026", betrag: "11.500" }; return f; }).plan.korrektur, { ab: "2026-01-01", bis: "2026-06-30", betrag: 11500 });
   assert.ok(f1((f) => { f.immobilien[0].ziele = [{ klasse: AKTIEN, anteil: "70" }, { klasse: ANLEIHEN, anteil: "40" }]; return f; })[0].includes("mehr als 100 %"));
   assert.ok(f1((f) => { f.immobilien[1].ziele = [{ klasse: AKTIEN, anteil: "50" }]; return f; })[0].includes("braucht einen Monat für den Verkauf"));

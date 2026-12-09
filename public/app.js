@@ -8,7 +8,7 @@ import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, pl
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "1.11.0";
+const VERSION = "1.12.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -533,7 +533,17 @@ document.addEventListener("click", async (e) => {
   }
   else if (akt === "kaufkraft") { const y = window.scrollY; S.kaufkraft = !S.kaufkraft; render(); window.scrollTo(0, y); }
   else if (akt === "einstellungen") oeffneEinstellungen();
-  else if (akt === "zeile-dazu" || akt === "zeile-weg") {
+  else if (akt === "weg-fragen" || akt === "weg-nein") {
+    // Nachfrage vor dem Entfernen ein- oder ausblenden (das Kreuz allein löscht nichts)
+    const kopf = akt === "weg-fragen" ? el.closest(".k-kopf") : el.closest("[data-frage]").previousElementSibling, frage = kopf.nextElementSibling, fragen = akt === "weg-fragen";
+    if (fragen) {
+      const name = kopf.parentElement.querySelector('[data-f$="|name"]')?.value?.trim();
+      if (name) frage.querySelector("[data-frage-text]").textContent = `„${name}“ entfernen?`;
+    }
+    frage.hidden = !fragen; kopf.querySelector(".x").hidden = fragen;
+    (fragen ? frage.querySelector('[data-akt="weg-nein"]') : kopf.querySelector(".x")).focus({ preventScroll: true });
+    if (fragen) frage.scrollIntoView({ block: "nearest" });
+  } else if (akt === "zeile-dazu" || akt === "zeile-weg") {
     const y = window.scrollY;
     S.form = leseForm($("#app"));
     const zeilen = listeImForm(S.form, el.dataset.pfad);
@@ -544,6 +554,7 @@ document.addEventListener("click", async (e) => {
     if (oben) S.offen = akt === "zeile-dazu" ? karte : null;
     render(); window.scrollTo(0, oben ? 0 : y);
     if (akt === "zeile-dazu" && el.dataset.art !== "ziel") { const neu = $(`input[type="text"][data-f^="${CSS.escape(`${el.dataset.pfad}|${zeilen.length - 1}|`)}"]`); neu?.scrollIntoView({ block: "center" }); neu?.focus({ preventScroll: true }); }
+    if (akt === "zeile-weg") toast("Entfernt. „Verwerfen“ holt den Eintrag zurück, solange nicht gespeichert ist.");
   } else if (akt === "speichern") speichern();
   else if (akt === "verwerfen") { S.form = basisPlan() ? formAusPlan(basisPlan()) : null; S.offen = null; render(); toast("Änderungen verworfen."); }
   else if (akt === "blatt-zu") schliesseBlatt();

@@ -55,7 +55,9 @@ function datum(bez, pfad, wert, name, { alter = false, personFeld = null, von = 
 }
 const hin = (text) => `<p class="hin">${text}</p>`;
 /** Kopfzeile einer Karte: links, was sie ist; rechts das Entfernen (pfadListe null: nicht entfernbar). */
-const kkopf = (titel, pfadListe, i, was) => `<div class="k-kopf"><span>${esc(titel)}</span>${pfadListe === null ? "" : `<button class="x" type="button" data-akt="zeile-weg" data-pfad="${esc(pfadListe)}" data-i="${i}" aria-label="${esc(was)} entfernen">${icon("i-close")}</button>`}</div>`;
+// Kopf einer Karte mit dem Kreuz zum Entfernen. Das Kreuz entfernt nicht sofort: Es blendet die Nachfrage ein, erst „Entfernen“ dort löscht.
+const kkopf = (titel, pfadListe, i, was) => `<div class="k-kopf"><span>${esc(titel)}</span>${pfadListe === null ? "" : `<button class="x" type="button" data-akt="weg-fragen" aria-label="${esc(was)} entfernen">${icon("i-close")}</button>`}</div>${pfadListe === null ? "" : `
+  <div class="k-frage" data-frage hidden><p data-frage-text>${esc(was)} entfernen?</p><div class="zeile"><button class="knopf zweit schmal b2" type="button" data-akt="weg-nein">Abbrechen</button><button class="knopf schmal b2" type="button" data-akt="zeile-weg" data-pfad="${esc(pfadListe)}" data-i="${i}">Entfernen</button></div></div>`}`;
 const dazu = (pfad, text, art) => `<button class="knopf zweit schmal" type="button" data-akt="zeile-dazu" data-pfad="${esc(pfad)}" data-art="${art}">${icon("i-plus")}${text}</button>`;
 
 const kurzWahl = (klassen) => klassen.map((k) => [k, KURZ(k)]); // „Aktien & Aktienfonds“ steht in halber Breite als „Aktien“
@@ -69,7 +71,7 @@ const ganz = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 });
 /** Themen der Einstellungen, in der Reihenfolge der Kacheln (zeilenweise, vier Spalten; die letzten beiden doppelt breit). */
 export const THEMEN = [
   { id: "haushalt", name: "Haushalt" }, { id: "einkuenfte", name: "Einkünfte" }, { id: "ausgaben", name: "Ausgaben" }, { id: "versicherungen", name: "Versiche­rungen" },
-  { id: "immobilien", name: "Immobilien" }, { id: "renten", name: "Renten" }, { id: "konten", name: "Konten und Depots" }, { id: "werte", name: "Sonstige Werte" },
+  { id: "immobilien", name: "Immobilien" }, { id: "renten", name: "Renten" }, { id: "konten", name: "Banken" }, { id: "werte", name: "Sonstige Werte" },
   { id: "annahmen", name: "Annahmen", breit: true }, { id: "ziele", name: "Ziele", breit: true },
 ];
 /** Zeigt ein Thema und blendet die anderen aus; das Formular bleibt, wie es ist. */
@@ -351,7 +353,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
       ${htmlZiele(p, w, "Der Erlös nach Tilgung fließt in")}</div>`;
   }).join("")}`, dazu("immobilien", "Immobilie hinzufügen", "immobilie"));
 
-  // ---- Konten und Depots
+  // ---- Banken (Konten und Depots)
   const titel = new Map();
   for (const d of stand.depots ?? []) for (const pos of d.positionen ?? []) if (!titel.has(pos.isin)) titel.set(pos.isin, pos.name);
   const papiere = [...titel].map(([isin, name]) => `<label class="zeile mitte"><span class="b2 textzelle"><span>${esc(name)}</span><span class="hin">${esc(isin)}</span></span><span class="f b2">${wahl(`klassen${T}${isin}`, f.klassen[isin] ?? KLASSEN[0], KLASSEN_WAHL, `Assetklasse für ${name}`)}</span></label>`).join("");
@@ -411,7 +413,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
     ${teil("versicherungen", "Versicherungen", offenThema === "versicherungen" ? "" : "Beiträge im Monat, und was ein Vertrag später auszahlt oder als Rente bringt. Antippen zeigt die Einträge.", versicherungen)}
     ${teil("immobilien", "Immobilien", offenThema === "immobilien" ? "Beim Verkauf endet die Miete, die Kredite werden aus dem Erlös getilgt." : "Wert, Mieteinnahme und Darlehen je Immobilie. Antippen öffnet die Eingabe.", immobilien)}
     ${teil("renten", "Renten", offenThema === "renten" ? "" : "Netto im Monat, auch was erst später beginnt. Renten aus Versicherungen stehen mit dabei und werden dort geändert. Antippen zeigt die Einträge.", renten)}
-    ${teil("konten", "Konten und Depots", "", konten)}
+    ${teil("konten", "Banken", "Konten und Depots, wie sie von den Banken abgerufen werden.", konten)}
     ${teil("werte", "Sonstige Werte", offenThema === "werte" ? "" : "Werte außerhalb von Konten, Depots und Immobilien, und Kredite ohne Immobilie. Antippen zeigt die Einträge.", werte)}
     ${teil("annahmen", "Annahmen", "", annahmen)}
     ${teil("ziele", "Ziele", "", ziele)}
