@@ -190,14 +190,14 @@ export function neueId(vorsatz, vorhandene) {
 }
 
 const zieleForm = (ziele) => (ziele ?? []).map((t) => ({ klasse: t.klasse, anteil: zeigeProzent(t.anteil) }));
+const personForm = (n) => (leer(n) ? "" : String(n));
 const kreditForm = (k) => ({
-  id: k.id ?? "", objekt: "", name: k.name, heute: zeigeBetrag(k.heute), ende: k.ende ?? "", restAmEnde: zeigeBetrag(k.restAmEnde || null), rate: zeigeBetrag(k.rate || null),
+  id: k.id ?? "", objekt: "", person: personForm(k.person), name: k.name, heute: zeigeBetrag(k.heute), ende: k.ende ?? "", restAmEnde: zeigeBetrag(k.restAmEnde || null), rate: zeigeBetrag(k.rate || null),
   amEnde: k.anschluss ? "anschluss" : quellKlassen().includes(k.tilgungAus) ? `aus:${k.tilgungAus}` : "",
   zins: zeigeProzent(k.anschluss?.zins), tilgung: zeigeProzent(k.anschluss?.tilgung), abloesung: k.anschluss?.abloesung ?? "", abloesungAus: k.anschluss?.abloesungAus ?? "",
 });
 const einnahmeForm = (x) => ({ name: x.name, ab: x.ab ?? "", bis: x.bis ?? "", betrag: zeigeBetrag(x.betrag), steigerung: zeigeProzent(x.steigerung), person: leer(x.person) ? "" : String(x.person) });
 const einkunftForm = (x) => ({ ...einnahmeForm(x), objekt: "" });
-const personForm = (n) => (leer(n) ? "" : String(n));
 const ausgabeForm = (x) => ({ name: x.name, betrag: zeigeBetrag(x.betrag), bis: x.bis ?? "", person: personForm(x.person) });
 
 /**
@@ -230,14 +230,14 @@ export function formAusPlan(plan) {
       })),
       ...ausgaben.filter((x) => x.art === "versicherung").map((x) => ({ id: "", art: "beitrag", person: personForm(x.person), name: x.name, beitrag: zeigeBetrag(x.betrag), beitragBis: x.bis ?? "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [] })),
     ],
-    einmal: (plan.einmal ?? []).map((x) => ({ name: x.name, am: x.am ?? "", art: x.betrag < 0 ? "abfluss" : "zufluss", betrag: zeigeBetrag(Math.abs(x.betrag)), ziele: x.betrag < 0 ? [] : zieleForm(x.ziele) })),
+    einmal: (plan.einmal ?? []).map((x) => ({ name: x.name, am: x.am ?? "", art: x.betrag < 0 ? "abfluss" : "zufluss", betrag: zeigeBetrag(Math.abs(x.betrag)), ziele: x.betrag < 0 ? [] : zieleForm(x.ziele), person: personForm(x.person) })),
     kredite: (plan.schulden ?? []).filter((k) => !beim(k)).map(kreditForm),
     immobilien: werte.filter((w) => w.art === "immobilie").map((w) => ({
       id: w.id ?? "", name: w.name, wert: zeigeBetrag(w.wert), verkauf: w.verkauf ?? "", kosten: zeigeProzent(w.kosten || null), ziele: zieleForm(w.ziele),
       mieten: (plan.einnahmen ?? []).filter((e) => e.objekt === w.id).map(einnahmeForm), kredite: (plan.schulden ?? []).filter((k) => k.objekt === w.id).map(kreditForm),
     })),
     werte: werte.filter((w) => w.art !== "immobilie" && w.art !== "auszahlung").map((w) => ({
-      id: w.id ?? "", name: w.name, klasse: w.klasse, wert: zeigeBetrag(w.wert), liquide: w.liquide ? "ja" : "nein", verkauf: w.verkauf ?? "", kosten: zeigeProzent(w.kosten || null), ziele: zieleForm(w.ziele),
+      id: w.id ?? "", person: personForm(w.person), name: w.name, klasse: w.klasse, wert: zeigeBetrag(w.wert), liquide: w.liquide ? "ja" : "nein", verkauf: w.verkauf ?? "", kosten: zeigeProzent(w.kosten || null), ziele: zieleForm(w.ziele),
     })),
     korrektur: { ab: zeigeTag(plan.korrektur?.ab), bis: zeigeTag(plan.korrektur?.bis), betrag: zeigeBetrag(plan.korrektur?.betrag) },
     klassen: { ...(plan.klassen ?? {}) }, namen: { ...(plan.namen ?? {}) }, startNeu: "",
@@ -361,6 +361,7 @@ export function planAusForm(f, heute, alt = null) {
       if (!leer(x.beitrag)) ausgaben.push({ name: w.name, betrag: zahl(x.beitrag, `${was}, Beitrag`, 0, 1e6), bis: optMonat(x.beitragBis, `${was}, Beitrag bis`), objekt: id, art: "versicherung", ...personVon(x) });
       else if (!leer(x.beitragBis)) fehler.push(`${was}: „Beitrag bis“ ohne Beitrag.`);
     }
+    if (art === "wert") Object.assign(w, personVon(x));
     if (art === "immobilie") {
       liste(x.mieten).filter((m) => !(leer(m.name) && leer(m.betrag))).forEach((m, k) => einnahmen.push(leseEinnahme({ ...m, name: leer(m.name) ? "Miete" : m.name }, `${was}, Miete ${k + 1}`, id)));
       liste(x.kredite).filter((k) => !leerKredit(k)).forEach((k, n) => kreditRoh.push([k, `${was}, Kredit „${name(k.name) || n + 1}“`, id]));
@@ -374,6 +375,7 @@ export function planAusForm(f, heute, alt = null) {
   for (const [x, was, objekt] of kreditRoh) {
     const k = leseKredit(x, was, objekt);
     k.id = idFuer(x.id, "k"); k.stand = standVon("schulden", k.id, "heute", k.heute);
+    if (!objekt) Object.assign(k, personVon(x)); // Zuordnung nur für Kredite ohne Immobilie
     schulden.push(k);
   }
   // Auszahlung tilgt einen Kredit: kommt sie nach dessen Vertragsende, braucht es die Bedingungen der Zwischenfinanzierung
@@ -412,7 +414,7 @@ export function planAusForm(f, heute, alt = null) {
   const einmal = liste(f.einmal).filter((x) => !(leer(x.name) && leer(x.am) && leer(x.betrag))).map((x, i) => {
     const was = `Einmalige ${x.art === "abfluss" ? "Ausgabe" : "Einnahme"} „${name(x.name) || i + 1}“`;
     const b = zahl(x.betrag, `${was}, Betrag`, 0, 1e9);
-    const e = { name: name(x.name), am: monat(x.am, `${was}, Monat`), betrag: b === null ? null : x.art === "abfluss" ? -b : b };
+    const e = { name: name(x.name), am: monat(x.am, `${was}, Monat`), betrag: b === null ? null : x.art === "abfluss" ? -b : b, ...personVon(x) };
     if (!e.name) fehler.push(`${was}: Name fehlt.`);
     if (b === 0) fehler.push(`${was}: Betrag fehlt.`);
     if (x.art !== "abfluss") { const ziele = leseZiele(x.ziele, was, ZAHLUNG); if (ziele.length) e.ziele = ziele; }

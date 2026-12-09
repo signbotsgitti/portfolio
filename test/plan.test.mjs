@@ -221,6 +221,13 @@ test("Versicherungen und feste Ausgaben: die Art sagt die Karte, die Person dien
   const f2 = formAusPlan(neu);
   assert.deepEqual(f2.versicherungen.map((v) => [v.name, v.person]), [["Police Muster", "1"], ["Krankenversicherung", "0"]]); assert.deepEqual(f2.ausgaben.map((a) => [a.name, a.person]), [["Verein", "1"]]);
   const wieder = planAusForm(f2, HEUTE, neu); assert.deepEqual(wieder.fehler, []); assert.ok(gleich(wieder.plan, neu));
+  // auch einmalige Zahlungen, sonstige Werte und Kredite ohne Immobilie lassen sich zuordnen; Kredite einer Immobilie nicht
+  const mehr = hin(plan, (f) => { f.einmal[0].person = "1"; f.werte[0].person = "0"; f.kredite.push({ id: "", objekt: "", person: "1", name: "Privatdarlehen", heute: "8.000", ende: "2029-06", restAmEnde: "", rate: "280", amEnde: "", zins: "", tilgung: "", abloesung: "", abloesungAus: "" }); f.immobilien[0].kredite[0].person = "1"; return f; });
+  assert.deepEqual(mehr.fehler, []);
+  assert.equal(mehr.plan.einmal[0].person, 1); assert.equal(mehr.plan.werte.find((w) => w.name === "Oldtimer").person, 0);
+  assert.deepEqual(mehr.plan.schulden.map((k) => [k.name, k.person ?? null]), [["Darlehen Haus", null], ["Darlehen Wohnung", null], ["Privatdarlehen", 1]]);
+  const f3 = formAusPlan(mehr.plan); assert.deepEqual([f3.einmal[0].person, f3.werte[0].person, f3.kredite[0].person], ["1", "0", "1"]);
+  assert.ok(gleich(planAusForm(f3, HEUTE, mehr.plan).plan, mehr.plan));
   // ohne Zuordnung steht nichts im Plan; eine Person, die es nicht gibt, zählt als ohne Zuordnung; die Rechnung bleibt dieselbe
   assert.ok(!("person" in plan.ausgaben[0]) && gleich(planAusForm(f0, HEUTE, plan).plan, plan));
   assert.ok(!("person" in hin(plan, (f) => { f.versicherungen[1].person = "7"; return f; }).plan.ausgaben[0]));

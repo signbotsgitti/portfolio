@@ -6,9 +6,9 @@ import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encr
 import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, eur, fehlbetrag, monatJahr as monatText } from "./lib/stand.js";
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
-import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
+import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -33,6 +33,7 @@ const S = {
   tab: "ueberblick", vorher: "ueberblick", alleJahre: false, kaufkraft: true,
   planSicht: "klassen", planZeile: 0,     // Zeichnung im Plan: Assetklassen oder Bandbreite; gewählter Zeitpunkt (Zeile der Jahresrechnung)
   thema: "haushalt",                      // Thema der Einstellungen (Kacheln unten)
+  offen: null,                            // Karte, deren Detaileingabe offen ist (Pfad im Formular wie "einnahmen|0"); null: die Übersicht des Themas
   form: null,                             // Formular der Einstellungen, solange die Seite offen ist
 };
 S.tab = ABTEILUNGEN.some((a) => a.id === LS.get("tab")) ? LS.get("tab") : "ueberblick";
@@ -232,12 +233,12 @@ async function speichern() {
   setBeschaeftigt(true);
   try {
     await schreibePlan(plan, S.planRev);
-    S.form = formAusPlan(plan);
-    render(); toast("Gespeichert.");
+    S.form = formAusPlan(plan); S.offen = null; // nach dem Speichern zurück zur Übersicht (die Reihenfolge der Karten kann sich ändern)
+    render(); window.scrollTo(0, 0); toast("Gespeichert.");
   } catch (err) {
     if (err.status === 409) {
       try { await uebernimmPlan(await rpc("pf_get", { p_token: S.keys.token, p_slot: "plan" }), true); } catch { /* beim nächsten Laden */ }
-      S.form = S.plan ? formAusPlan(S.plan) : S.form;
+      S.form = S.plan ? formAusPlan(S.plan) : S.form; S.offen = null;
       render(); toast("Inzwischen auf einem anderen Gerät geändert. Neu geladen, bitte die Änderung wiederholen.");
     } else if (err.status === 401 || err.status === 403) abmelden("Das gespeicherte Kennwort gilt nicht mehr. Bitte das aktuelle Kennwort eingeben.");
     else toast(fehlertext(err));
@@ -249,16 +250,19 @@ async function speichern() {
  */
 function uebernimmVariante(plan, thema, was, id = null) {
   if (S.tab !== "einstellungen") S.vorher = S.tab;
-  S.tab = "einstellungen"; S.thema = thema; S.form = formAusPlan(plan);
+  S.tab = "einstellungen"; S.thema = thema; S.offen = null; S.form = formAusPlan(plan);
   render(); window.scrollTo(0, 0);
   if (id !== null) zeigeObjekt(id);
   toast(`Eingetragen: ${was}. Gültig mit „Speichern“.`);
 }
 /** Karte eines Objekts in den Einstellungen zeigen: ihr Thema öffnen und sie in die Mitte holen. */
 function zeigeObjekt(id) {
-  const app = $("#app"), thema = themaVon(app, id);
+  let app = $("#app");
+  const thema = themaVon(app, id);
   if (!thema) return;
-  if (thema !== S.thema) { S.thema = thema; zeigeThema(app, thema); }
+  // steht die Karte in einem Thema mit Übersicht, wird ihre Detaileingabe geöffnet
+  const pfad = [...app.querySelectorAll('[data-f$="|id"]')].find((x) => x.value === id)?.closest("[data-karte]")?.dataset.karte ?? null;
+  if (thema !== S.thema || pfad !== S.offen) { S.thema = thema; S.offen = pfad; render(); app = $("#app"); }
   const karte = [...app.querySelectorAll('[data-f$="|id"]')].find((x) => x.value === id)?.closest(".karte");
   const feld = karte?.querySelector('[data-fm$="|verkauf"]') ?? karte;
   if (feld) { feld.scrollIntoView({ block: "center" }); if (feld !== karte) feld.focus({ preventScroll: true }); }
@@ -323,7 +327,7 @@ function render() {
     const mitForm = brauchbar && S.form;
     document.body.classList.toggle("mit-leiste", Boolean(brauchbar && !mitForm));
     document.body.classList.toggle("mit-unten", Boolean(mitForm));
-    app.innerHTML = htmlKopf() + `<main class="seite seite-einstellungen">${htmlEinstellungen(mitForm ? S.stand : null, S.form, geraetInfo(), S.thema)}</main>`
+    app.innerHTML = htmlKopf() + `<main class="seite seite-einstellungen">${htmlEinstellungen(mitForm ? S.stand : null, S.form, geraetInfo(), S.thema, S.offen)}</main>`
       + (mitForm ? htmlUnten(S.thema, true) : brauchbar ? htmlLeiste() : "");
     aktualisiereAktion();
     beobachteUnten();
@@ -469,7 +473,16 @@ document.addEventListener("click", async (e) => {
     if (S.tab === "einstellungen" && ungespeichert()) { toast("Erst speichern oder verwerfen."); return; }
     if (el.dataset.tab !== S.tab) { S.tab = el.dataset.tab; S.form = null; LS.set("tab", S.tab); render(); window.scrollTo(0, 0); }
   } else if (akt === "thema") {
-    if (THEMEN.some((t) => t.id === el.dataset.thema) && el.dataset.thema !== S.thema) { S.thema = el.dataset.thema; zeigeThema($("#app"), S.thema); window.scrollTo(0, 0); }
+    // Wechsel des Themas; ein Tipp auf das Thema selbst führt aus der Detaileingabe zurück zur Übersicht
+    if (THEMEN.some((t) => t.id === el.dataset.thema) && (el.dataset.thema !== S.thema || S.offen !== null)) {
+      const neuZeichnen = S.offen !== null;
+      S.thema = el.dataset.thema; S.offen = null;
+      if (neuZeichnen) { S.form = leseForm($("#app")); render(); } else zeigeThema($("#app"), S.thema);
+      window.scrollTo(0, 0);
+    }
+  } else if (akt === "karte-auf" || akt === "zur-uebersicht") {
+    S.form = leseForm($("#app")); S.offen = akt === "karte-auf" ? el.dataset.karte : null;
+    render(); window.scrollTo(0, 0);
   } else if (akt === "empfehlungen") {
     const y = window.scrollY;
     S.form = leseForm($("#app"));
@@ -502,10 +515,13 @@ document.addEventListener("click", async (e) => {
     const zeilen = listeImForm(S.form, el.dataset.pfad);
     if (akt === "zeile-dazu") { if (el.dataset.art === "ziel" && zeilen.length >= MAX_ZIELE) return; zeilen.push(LEERE_ZEILE[el.dataset.art]()); }
     else zeilen.splice(Number(el.dataset.i), 1);
-    render(); window.scrollTo(0, y);
+    // Themen mit Übersicht: Ein neuer Eintrag öffnet seine Detaileingabe, nach dem Entfernen geht es zurück zur Übersicht
+    const karte = `${el.dataset.pfad}|${akt === "zeile-dazu" ? zeilen.length - 1 : el.dataset.i}`, oben = !el.dataset.pfad.includes("|") && (akt === "zeile-weg" ? S.offen === karte : themaDerKarte(S.form, karte) !== null);
+    if (oben) S.offen = akt === "zeile-dazu" ? karte : null;
+    render(); window.scrollTo(0, oben ? 0 : y);
     if (akt === "zeile-dazu" && el.dataset.art !== "ziel") { const neu = $(`input[type="text"][data-f^="${CSS.escape(`${el.dataset.pfad}|${zeilen.length - 1}|`)}"]`); neu?.scrollIntoView({ block: "center" }); neu?.focus({ preventScroll: true }); }
   } else if (akt === "speichern") speichern();
-  else if (akt === "verwerfen") { S.form = basisPlan() ? formAusPlan(basisPlan()) : null; render(); toast("Änderungen verworfen."); }
+  else if (akt === "verwerfen") { S.form = basisPlan() ? formAusPlan(basisPlan()) : null; S.offen = null; render(); toast("Änderungen verworfen."); }
   else if (akt === "blatt-zu") schliesseBlatt();
   else if (akt === "abmelden") frageAbmelden();
   else if (akt === "abmelden-ja") abmelden();
