@@ -9,6 +9,7 @@
 import { KLASSEN, ZIEL_KLASSEN, quellKlassen, anschlussVon, folgeRest, monatNr } from "./lib/rechnung.js";
 import { RENDITE_FELDER, EMPFEHLUNG, MAX_ZIELE, schluesselDepot, schluesselKonto, zeigeProzent, leseZahl, leseMonat, zeigeMonat, alterIn } from "./lib/plan.js";
 import { eur } from "./lib/stand.js";
+import { vertragsRenditen } from "./lib/vertrag.js";
 import { SCHWANKUNG } from "./lib/zufall.js";
 import { esc, icon, KURZ } from "./ansichten.js";
 
@@ -17,6 +18,7 @@ const liste = (x) => Object.values(x ?? {});
 const leer = (v) => v === null || v === undefined || String(v).trim() === "";
 const MONATE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 let jahrHeute = new Date().getFullYear(); // Jahr der Bankdaten; setzt htmlEinstellungen
+let tagHeute = new Date().toISOString().slice(0, 10); // Tag der Bankdaten; setzt htmlEinstellungen
 let offenPfad = null; // Karte, deren Detaileingabe offen ist (Pfad wie "einnahmen|0"); setzt htmlEinstellungen
 /** Kennzeichen einer Karte in einem Thema mit Übersicht: sichtbar ist nur die geöffnete. */
 const kk = (pfad) => ` data-karte="${esc(pfad)}"${offenPfad === pfad ? "" : " hidden"}`;
@@ -210,7 +212,7 @@ function htmlUebersicht(f, id, eintraege, einmalig, { leerText, einmalTitel = ""
 
 export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = null, auf = null) {
   if (!stand || !f) return `<h1 class="thema">Einstellungen</h1><p class="klein oben">Noch kein Datenstand.</p>${htmlGeraet(info)}`;
-  jahrHeute = Number(String(stand.heute).slice(0, 4)) || jahrHeute;
+  jahrHeute = Number(String(stand.heute).slice(0, 4)) || jahrHeute; tagHeute = String(stand.heute).slice(0, 10);
   const offenThema = themaDerKarte(f, offen); offenPfad = offenThema ? offen : null; aufGruppen = auf ?? new Set();
   // Themen mit Übersicht: zuerst die Übersicht; ist eine Karte geöffnet, stehen stattdessen nur ihre Felder da
   const mitUebersicht = (id, uebersicht, karten, knoepfe) => (offenThema === id
@@ -285,13 +287,21 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
       <div data-auszahlung-teil${art === "auszahlung" ? "" : " hidden"}>
         <h3>Auszahlung</h3>
         ${zeile(zelle(2, "Erwartete Auszahlung €", zahlfeld(`${p}${T}auszahlung`, w.auszahlung, "Erwartete Auszahlung in €")), datum("Im Monat", `${p}${T}verkauf`, w.verkauf, "Auszahlung", { alter: true, personFeld: `${p}${T}person` }))}
-        ${zeile(zelle(2, "Wert heute €", zahlfeld(`${p}${T}wert`, w.wert, "Wert heute in €", "0")), zelle(2, "Kosten und Steuern %", zahlfeld(`${p}${T}kosten`, w.kosten, "Kosten und Steuern bei der Auszahlung in Prozent", "0")))}
-        ${zeile(zelle(2, "Assetklasse bis dahin", wahl(`${p}${T}klasse`, w.klasse ?? "Sonstiges", WERT_KLASSEN, "Assetklasse bis zur Auszahlung")))}
+        ${zeile(zelle(2, "Garantierte Auszahlung €", zahlfeld(`${p}${T}garantie`, w.garantie, "Garantierte Auszahlung in €")), zelle(2, "Kosten und Steuern %", zahlfeld(`${p}${T}kosten`, w.kosten, "Kosten und Steuern bei der Auszahlung in Prozent", "0")))}
+        ${hin("Der Plan rechnet mit der erwarteten Auszahlung.")}
+        ${zeile(zelle(2, "Rente garantiert €", zahlfeld(`${p}${T}renteGarantie`, w.renteGarantie, "Garantierte Rente in € im Monat")), zelle(2, "Rente erwartet €", zahlfeld(`${p}${T}rente`, w.rente, "Erwartete Rente in € im Monat")))}
+        ${hin("Im Monat, falls der Vertrag statt der Auszahlung eine Rente bietet. Nur für die Rendite, der Plan rechnet mit der Auszahlung.")}
+        <h3>Vertrag</h3>
+        ${zeile(zelle(2, "Rückkaufswert €", zahlfeld(`${p}${T}wert`, w.wert, "Rückkaufswert in €", "0")), datum("Stand, leer: heute", `${p}${T}vStand`, w.vStand, "Stand des Rückkaufswerts", { von: jahrHeute - 15, bis: jahrHeute }))}
+        ${hin("Der Rückkaufswert zählt im Plan als heutiger Wert des Vertrags.")}
+        ${zeile(datum("Vertragsbeginn", `${p}${T}vBeginn`, w.vBeginn, "Vertragsbeginn", { von: jahrHeute - 60, bis: jahrHeute }), zelle(2, "Assetklasse bis dahin", wahl(`${p}${T}klasse`, w.klasse ?? "Sonstiges", WERT_KLASSEN, "Assetklasse bis zur Auszahlung")))}
+        <h3>Verwendung der Auszahlung</h3>
         ${zeile(zelle(4, "Tilgt den Kredit", wahl(`${p}${T}tilgt`, w.tilgt ?? "", [["", "keinen"], ...alleKredite], "Kredit, der aus der Auszahlung getilgt wird")))}
         ${alleKredite.length ? hin("Die Kredite stehen nach zeitlicher Nähe: zuerst der, dessen Vertragsende am nächsten an der Auszahlung liegt.") : ""}
         <div data-zwischen hidden><p class="bez"><span>Zwischenfinanzierung bis zur Auszahlung</span></p>${zeile(zelle(2, "Zins % im Jahr", zahlfeld(`${p}${T}zins`, w.zins, "Zins der Zwischenfinanzierung in Prozent im Jahr")), zelle(2, "Tilgung % im Jahr", zahlfeld(`${p}${T}tilgung`, w.tilgung, "Tilgung der Zwischenfinanzierung in Prozent im Jahr", "0")))}</div>
         <p class="hin" data-zwischen-hinweis></p>
-        ${htmlZiele(p, w, "Was nach der Tilgung bleibt, fließt in")}</div></div>`;
+        ${htmlZiele(p, w, "Was nach der Tilgung bleibt, fließt in")}
+        <h3>Rendite</h3><div class="rendite" data-rendite></div></div></div>`;
   }).join("");
   const versZeile = (w, i) => { const mit = w.art === "auszahlung", bis = mit && !leer(w.verkauf) && (leer(w.beitragBis) || w.verkauf < w.beitragBis) ? w.verkauf : w.beitragBis;
     return { pfad: `versicherungen${T}${i}`, name: w.name, betrag: leseZahl(w.beitrag), laeuft: laeuft("", bis), endet: vorbei(bis), person: w.person,
@@ -405,6 +415,35 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
  *  – Alter neben einem Monat; leere Auswahlfelder in blasser Schrift.
  * gewechselt: das Feld, das eben geändert wurde (beim Wechsel einer Auswahl werden abhängige Felder geleert).
  */
+/** Renditen eines Vertrags in seine Karte schreiben (nur in der Eingabe, nicht in der Übersicht). */
+function zeigeRendite(ziel, v, vergleich) {
+  if (!ziel) return;
+  const r = vertragsRenditen(v), pz = (x) => (x === null ? "nicht bestimmbar" : `${new Intl.NumberFormat("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(x * 100)} %`);
+  const zeile_ = (text, wert, klasse = "") => { const p = document.createElement("p"); p.className = `rz ${klasse}`.trim(); const a = document.createElement("span"), b = document.createElement("b"); a.textContent = text; b.textContent = wert; p.append(a, b); return p; };
+  const satz = (text) => { const p = document.createElement("p"); p.className = "hin"; p.textContent = text; return p; };
+  const teile = [];
+  if (r.bisher) {
+    teile.push(zeile_(`Bisher, ${zeigeMonat(r.bisher.von)} bis ${zeigeMonat(r.bisher.bis)}`, pz(r.bisher.rendite), "rk"));
+    teile.push(satz(`${eur(r.bisher.eingezahlt)} eingezahlt, Rückkaufswert ${eur(v.rueckkauf)}.`));
+  }
+  if (r.kuenftig) {
+    const NAME = { kapitalGarantie: "Auszahlung garantiert", kapital: "Auszahlung erwartet", renteGarantie: "Rente garantiert", rente: "Rente erwartet" };
+    const p = document.createElement("p"); p.className = "rz rk"; p.textContent = `Künftig, ${zeigeMonat(r.kuenftig.ab)} bis ${zeigeMonat(r.kuenftig.ablauf)}`; teile.push(p);
+    teile.push(satz(`Einsatz ${eur(r.kuenftig.einsatz)}: Rückkaufswert ${eur(v.rueckkauf)}${r.kuenftig.beitraege > 0 ? ` und ${eur(r.kuenftig.beitraege)} Beiträge` : ""}.`));
+    for (const f of r.kuenftig.faelle) teile.push(zeile_(f.bis ? `${NAME[f.art]}, ${eur(f.betrag)} im Monat bis ${zeigeMonat(f.bis)}` : `${NAME[f.art]}, ${eur(f.betrag)}`, pz(f.rendite)));
+    if (!r.kuenftig.faelle.length) teile.push(satz("Erwartete oder garantierte Auszahlung eintragen."));
+  }
+  if (!r.bisher && !r.kuenftig) {
+    const fehlt = [v.rueckkauf === null ? "Rückkaufswert" : "", v.ablauf ? "" : "Monat der Auszahlung", v.beginn ? "" : "Vertragsbeginn (für die bisherige Rendite)"].filter(Boolean);
+    teile.push(satz(fehlt.length ? `Für die Rendite fehlt noch: ${fehlt.join(", ")}.` : "Die Auszahlung liegt nicht nach dem Stand des Rückkaufswerts."));
+  } else {
+    if (vergleich !== null) teile.push(zeile_("Zum Vergleich: Rendite laut Annahmen", pz(vergleich / 100), "rv"));
+    const k = v.kosten ?? 0, renten = r.kuenftig?.faelle.some((f) => f.bis);
+    teile.push(satz(`Im Jahr, bei gleichbleibendem Beitrag. ${k > 0 ? `Auszahlung nach ${zeigeProzent(k)} % Kosten und Steuern` : "Ohne Steuern"}${renten ? `${k > 0 ? ", Renten vor Steuern" : ""}; die Rente läuft bis zum Ende der Rechnung` : ""}.${r.bisher ? "" : " Für die bisherige Rendite fehlen Vertragsbeginn oder Beitrag."}`));
+  }
+  ziel.replaceChildren(...teile);
+}
+
 export function zeigeAbhaengiges(root, gewechselt = null) {
   const q = (art, pfad) => root.querySelector(`[data-${art}="${CSS.escape(pfad)}"]`);
   const el = (pfad) => q("f", pfad);
@@ -436,12 +475,16 @@ export function zeigeAbhaengiges(root, gewechselt = null) {
   for (const box of root.querySelectorAll("[data-versicherung]")) {
     const p = box.dataset.versicherung, mit = wert(`${p}${T}art`) === "auszahlung", ganz = box.querySelector("[data-auszahlung-teil]"), teil = box.querySelector("[data-zwischen]"), hinweis = box.querySelector("[data-zwischen-hinweis]");
     if (!mit && gewechselt === el(`${p}${T}art`)) { // „nur Beitrag“ gewählt: was zur Auszahlung eingetragen war, entfällt
-      for (const n of ["verkauf", "auszahlung", "wert", "kosten", "tilgt", "zins", "tilgung"]) leere(`${p}${T}${n}`);
+      for (const n of ["verkauf", "auszahlung", "wert", "kosten", "tilgt", "zins", "tilgung", "vBeginn", "vStand", "garantie", "rente", "renteGarantie"]) leere(`${p}${T}${n}`);
       for (const x of ganz.querySelectorAll(`[data-f^="${CSS.escape(`${p}${T}ziele${T}`)}"]`)) x.value = "";
     }
     ganz.hidden = !mit;
     if (!mit) continue;
     const am = leseMonat(wert(`${p}${T}verkauf`)), wahlKredit = el(`${p}${T}tilgt`);
+    zeigeRendite(box.querySelector("[data-rendite]"), {
+      heute: tagHeute, beginn: leseMonat(wert(`${p}${T}vBeginn`), 1950), stand: leseMonat(wert(`${p}${T}vStand`)), rueckkauf: leseZahl(wert(`${p}${T}wert`)), beitrag: leseZahl(wert(`${p}${T}beitrag`)),
+      beitragBis: leseMonat(wert(`${p}${T}beitragBis`)), ablauf: am, kapital: leseZahl(wert(`${p}${T}auszahlung`)), kapitalGarantie: leseZahl(wert(`${p}${T}garantie`)), rente: leseZahl(wert(`${p}${T}rente`)),
+      renteGarantie: leseZahl(wert(`${p}${T}renteGarantie`)), renteBis: leseMonat(wert("ende")), kosten: leseZahl(wert(`${p}${T}kosten`)) }, leseZahl(wert("renditeAllgemein")));
     // Kredite zur Auswahl: mit Vertragsende und Abstand zur Auszahlung, der zeitlich nächste zuerst
     const gewaehlt = wahlKredit.value, nah = (k) => (k.ende && am ? Math.abs(monatNr(k.ende) - monatNr(am)) : Infinity);
     const abstand = (k) => { if (!k.ende || !am) return ""; const d = monatNr(am) - monatNr(k.ende); return d === 0 ? ", im selben Monat" : `, ${Math.abs(d)} Mon. ${d > 0 ? "vor" : "nach"} der Auszahlung`; };
@@ -526,7 +569,7 @@ export const LEERE_ZEILE = {
   phase: () => ({ ab: "", betrag: "" }),
   einnahme: () => ({ name: "", ab: "", bis: "", betrag: "", steigerung: "", person: "", objekt: "" }),
   ausgabe: () => ({ name: "", betrag: "", bis: "", person: "" }),
-  versicherung: () => ({ id: "", art: "beitrag", person: "", name: "", beitrag: "", beitragBis: "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [] }),
+  versicherung: () => ({ id: "", art: "beitrag", person: "", name: "", beitrag: "", beitragBis: "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [], vBeginn: "", vStand: "", garantie: "", rente: "", renteGarantie: "" }),
   zufluss: () => ({ name: "", am: "", art: "zufluss", betrag: "", ziele: [], person: "" }),
   abfluss: () => ({ name: "", am: "", art: "abfluss", betrag: "", ziele: [], person: "" }),
   kredit: () => ({ id: kennung("k"), objekt: "", person: "", name: "", heute: "", ende: "", restAmEnde: "", rate: "", amEnde: "", zins: "", tilgung: "", abloesung: "", abloesungAus: "" }),

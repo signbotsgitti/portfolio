@@ -227,8 +227,9 @@ export function formAusPlan(plan) {
       ...auszahlungen.map((w) => ({
         id: w.id ?? "", art: "auszahlung", person: personForm(w.person ?? beitrag.get(w.id)?.person), name: w.name, beitrag: zeigeBetrag(beitrag.get(w.id)?.betrag ?? null), beitragBis: beitrag.get(w.id)?.bis ?? "", klasse: w.klasse, wert: zeigeBetrag(w.wert || null),
         verkauf: w.verkauf ?? "", auszahlung: zeigeBetrag(w.auszahlung || null), tilgt: w.tilgt ?? "", zins: zeigeProzent(w.zwischen?.zins), tilgung: zeigeProzent(w.zwischen?.tilgung), kosten: zeigeProzent(w.kosten || null), ziele: zieleForm(w.ziele),
+        vBeginn: w.vertrag?.beginn ?? "", vStand: w.vertrag?.stand ?? "", garantie: zeigeBetrag(w.vertrag?.garantie ?? null), rente: zeigeBetrag(w.vertrag?.rente ?? null), renteGarantie: zeigeBetrag(w.vertrag?.renteGarantie ?? null),
       })),
-      ...ausgaben.filter((x) => x.art === "versicherung").map((x) => ({ id: "", art: "beitrag", person: personForm(x.person), name: x.name, beitrag: zeigeBetrag(x.betrag), beitragBis: x.bis ?? "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [] })),
+      ...ausgaben.filter((x) => x.art === "versicherung").map((x) => ({ id: "", art: "beitrag", person: personForm(x.person), name: x.name, beitrag: zeigeBetrag(x.betrag), beitragBis: x.bis ?? "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [], vBeginn: "", vStand: "", garantie: "", rente: "", renteGarantie: "" })),
     ],
     einmal: (plan.einmal ?? []).map((x) => ({ name: x.name, am: x.am ?? "", art: x.betrag < 0 ? "abfluss" : "zufluss", betrag: zeigeBetrag(Math.abs(x.betrag)), ziele: x.betrag < 0 ? [] : zieleForm(x.ziele), person: personForm(x.person) })),
     kredite: (plan.schulden ?? []).filter((k) => !beim(k)).map(kreditForm),
@@ -326,7 +327,7 @@ export function planAusForm(f, heute, alt = null) {
   // Welche Art es ist, sagt die Karte (art: "beitrag" | "auszahlung"); fehlt die Angabe, entscheidet, ob etwas zur Auszahlung eingetragen ist.
   // Zuordnung zu einer Person (feste Ausgaben, Versicherungen): nur Ordnung und Anzeige, die Rechnung nutzt sie nicht
   const personVon = (x) => { const n = leer(x.person) ? null : Number(x.person); return Number.isInteger(n) && n >= 0 && n < personen.length ? { person: n } : {}; };
-  const eingetragen = (x) => !leer(x.verkauf) || !leer(x.auszahlung) || !leer(x.wert) || !leer(x.tilgt) || !leer(x.kosten) || liste(x.ziele).some((t) => !(leer(t?.klasse) && leer(t?.anteil)));
+  const eingetragen = (x) => !leer(x.verkauf) || !leer(x.auszahlung) || !leer(x.wert) || !leer(x.tilgt) || !leer(x.kosten) || ["vBeginn", "vStand", "garantie", "rente", "renteGarantie"].some((n) => !leer(x[n])) || liste(x.ziele).some((t) => !(leer(t?.klasse) && leer(t?.anteil)));
   const hatAuszahlung = (x) => (x.art === "beitrag" ? false : x.art === "auszahlung" ? true : eingetragen(x));
   liste(f.versicherungen).filter((x) => !(leer(x.name) && leer(x.beitrag) && leer(x.beitragBis) && !(x.art !== "beitrag" && eingetragen(x)))).forEach((x, i) => {
     const was = `Versicherung „${name(x.name) || i + 1}“`;
@@ -345,7 +346,7 @@ export function planAusForm(f, heute, alt = null) {
 
   for (const [art, x, was] of roheWerte) {
     const id = idFuer(x.id, "w");
-    const w = { id, art, name: name(x.name), klasse: art === "immobilie" ? "Immobilien" : KLASSEN.includes(x.klasse) ? x.klasse : "Sonstiges", wert: leer(x.wert) && art === "auszahlung" ? 0 : zahl(x.wert, `${was}, Wert heute`, 0, 1e9), stand: jetzt,
+    const w = { id, art, name: name(x.name), klasse: art === "immobilie" ? "Immobilien" : KLASSEN.includes(x.klasse) ? x.klasse : "Sonstiges", wert: leer(x.wert) && art === "auszahlung" ? 0 : zahl(x.wert, `${was}, ${art === "auszahlung" ? "Rückkaufswert" : "Wert heute"}`, 0, 1e9), stand: jetzt,
       verkauf: art === "wert" && x.liquide === "ja" ? null : optMonat(x.verkauf, `${was}, ${art === "auszahlung" ? "Auszahlung im Monat" : "Verkauf im Monat"}`), kosten: prozent(x.kosten, `${was}, Kosten und Steuern`, 0, 100), liquide: art === "wert" && x.liquide === "ja" };
     if (!w.name) fehler.push(`${was}: Name fehlt.`);
     w.stand = standVon("werte", id, "wert", w.wert);
@@ -355,8 +356,17 @@ export function planAusForm(f, heute, alt = null) {
     if (art === "auszahlung") {
       if (leer(x.verkauf)) fehler.push(`${was}: Der Monat der Auszahlung fehlt.`);
       if (!leer(x.auszahlung)) w.auszahlung = zahl(x.auszahlung, `${was}, erwartete Auszahlung`, 0, 1e9);
-      if (!(w.auszahlung > 0) && w.auszahlung !== null && !(w.wert > 0) && w.wert !== null) fehler.push(`${was}: Erwartete Auszahlung oder Wert heute eintragen.`);
+      if (!(w.auszahlung > 0) && w.auszahlung !== null && !(w.wert > 0) && w.wert !== null) fehler.push(`${was}: Erwartete Auszahlung oder Rückkaufswert eintragen.`);
       if (!leer(x.tilgt)) { w.tilgt = String(x.tilgt); w.zwischenRoh = { zins: x.zins, tilgung: x.tilgung, was }; }
+      // Eckdaten des Vertrags für die Renditen (die Rechnung des Plans nutzt sie nicht)
+      const vertrag = {};
+      if (!leer(x.vBeginn)) { vertrag.beginn = monat(x.vBeginn, `${was}, Vertragsbeginn`, 1950); if (vertrag.beginn !== null && vertrag.beginn > jetzt) fehler.push(`${was}, Vertragsbeginn: Der Monat liegt in der Zukunft.`); }
+      if (!leer(x.vStand)) { vertrag.stand = monat(x.vStand, `${was}, Stand des Rückkaufswerts`); if (vertrag.stand !== null && vertrag.stand > jetzt) fehler.push(`${was}, Stand des Rückkaufswerts: Der Monat liegt in der Zukunft.`); }
+      if (vertrag.beginn && vertrag.stand && vertrag.stand <= vertrag.beginn) fehler.push(`${was}: Der Stand des Rückkaufswerts liegt vor dem Vertragsbeginn.`);
+      if (!leer(x.garantie)) vertrag.garantie = zahl(x.garantie, `${was}, garantierte Auszahlung`, 0, 1e9);
+      if (!leer(x.renteGarantie)) vertrag.renteGarantie = zahl(x.renteGarantie, `${was}, Rente garantiert`, 0, 1e6);
+      if (!leer(x.rente)) vertrag.rente = zahl(x.rente, `${was}, Rente erwartet`, 0, 1e6);
+      if (Object.keys(vertrag).length) w.vertrag = vertrag;
       Object.assign(w, personVon(x));
       if (!leer(x.beitrag)) ausgaben.push({ name: w.name, betrag: zahl(x.beitrag, `${was}, Beitrag`, 0, 1e6), bis: optMonat(x.beitragBis, `${was}, Beitrag bis`), objekt: id, art: "versicherung", ...personVon(x) });
       else if (!leer(x.beitragBis)) fehler.push(`${was}: „Beitrag bis“ ohne Beitrag.`);

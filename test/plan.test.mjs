@@ -228,6 +228,19 @@ test("Versicherungen und feste Ausgaben: die Art sagt die Karte, die Person dien
   assert.deepEqual(mehr.plan.schulden.map((k) => [k.name, k.person ?? null]), [["Darlehen Haus", null], ["Darlehen Wohnung", null], ["Privatdarlehen", 1]]);
   const f3 = formAusPlan(mehr.plan); assert.deepEqual([f3.einmal[0].person, f3.werte[0].person, f3.kredite[0].person], ["1", "0", "1"]);
   assert.ok(gleich(planAusForm(f3, HEUTE, mehr.plan).plan, mehr.plan));
+  // Eckdaten des Vertrags (für die Renditen): stehen am Wert, die Rechnung bleibt davon unberührt
+  const mitVertrag = hin(plan, (f) => { Object.assign(f.versicherungen[0], { vBeginn: "1988-04", vStand: "2024-06", garantie: "48.000", rente: "260,50", renteGarantie: "210" }); return f; });
+  assert.deepEqual(mitVertrag.fehler, []);
+  const pol = mitVertrag.plan.werte.find((w) => w.art === "auszahlung");
+  assert.deepEqual(pol.vertrag, { beginn: "1988-04", stand: "2024-06", garantie: 48000, renteGarantie: 210, rente: 260.5 });
+  const f4 = formAusPlan(mitVertrag.plan).versicherungen[0];
+  assert.deepEqual([f4.vBeginn, f4.vStand, f4.garantie, f4.rente, f4.renteGarantie], ["1988-04", "2024-06", "48.000", "260,5", "210"]);
+  assert.ok(gleich(planAusForm(formAusPlan(mitVertrag.plan), HEUTE, mitVertrag.plan).plan, mitVertrag.plan)); assert.ok(!gleich(mitVertrag.plan, plan));
+  assert.equal(JSON.stringify(rechne(muster(), mitVertrag.plan).jahre), JSON.stringify(rechne(muster(), hin(plan, (f) => f).plan).jahre));
+  assert.ok(!("vertrag" in hin(plan, (f) => f).plan.werte.find((w) => w.art === "auszahlung")));
+  for (const [feld, wert, text] of [["vBeginn", "2031-01", "Vertragsbeginn: Der Monat liegt in der Zukunft"], ["vStand", "2031-01", "Stand des Rückkaufswerts: Der Monat liegt in der Zukunft"], ["garantie", "abc", "garantierte Auszahlung"]])
+    assert.ok(hin(plan, (f) => { f.versicherungen[0][feld] = wert; return f; }).fehler.some((t) => t.includes(text)), text);
+  assert.ok(hin(plan, (f) => { Object.assign(f.versicherungen[0], { vBeginn: "2024-06", vStand: "2020-01" }); return f; }).fehler.some((t) => t.includes("vor dem Vertragsbeginn")));
   // ohne Zuordnung steht nichts im Plan; eine Person, die es nicht gibt, zählt als ohne Zuordnung; die Rechnung bleibt dieselbe
   assert.ok(!("person" in plan.ausgaben[0]) && gleich(planAusForm(f0, HEUTE, plan).plan, plan));
   assert.ok(!("person" in hin(plan, (f) => { f.versicherungen[1].person = "7"; return f; }).plan.ausgaben[0]));

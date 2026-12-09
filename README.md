@@ -9,7 +9,7 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 1.6 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 1.7 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Konten und Depots
@@ -96,6 +96,7 @@ npm run dev     # Dev-Server: App + Datenbank-Funktionen lokal, Daten nur im Spe
 - `public/lib/stand.js` – Aufbereitung für die Anzeige, Zahlenformate (rein, getestet).
 - `public/lib/plan.js` – der Plan: Formular lesen und prüfen, Umstellung alter Pläne, Ablage im Fach `plan`,
   Planstände (rein, getestet). Bankdaten liegen im Fach `stand`.
+- `public/lib/vertrag.js` – Renditen eines Versicherungsvertrags (bisher und künftig) aus Rückkaufswert, Beiträgen, Auszahlung oder Rente (rein, getestet).
 - `public/lib/zufall.js` – Erfolgsquote und Was-wäre-wenn: Zufallsgenerator, Verläufe, Perzentile (rein, getestet).
 - `public/lib/optimierung.js` – Wege, eine Lücke zu schließen, und Vorschläge (rein, getestet).
 - `public/rechner.js` – Web Worker für `lib/zufall.js` und `lib/optimierung.js`; ohne Worker rechnet die App selbst.
