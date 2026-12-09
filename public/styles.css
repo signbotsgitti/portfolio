@@ -226,7 +226,7 @@ button { font: inherit; color: inherit; }
 .klappe { border-top: 1px solid var(--linie); }
 .klappe summary { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; padding: 12px 0; cursor: pointer; list-style: none; }
 .klappe summary::-webkit-details-marker { display: none; }
-.klappe summary .pfeil { width: 14px; height: 14px; color: var(--tinte-2); transition: transform 0.15s ease; align-self: center; }
+.klappe summary .pfeil { width: 14px; height: 14px; color: var(--tinte-2); transition: transform 0.15s ease; align-self: start; margin-top: 4px; }
 .klappe[open] summary .pfeil { transform: rotate(90deg); }
 .klappe summary .name { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
 .klappe summary .wert { font-weight: 500; white-space: nowrap; text-align: right; }
