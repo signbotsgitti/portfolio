@@ -525,6 +525,13 @@ select.eingabe.ein option { color: var(--tinte); background: var(--feld); }
 }
 .unten .wirkung { min-height: 1.35em; color: var(--tinte-2); font: 500 0.75rem/1.35 var(--sans); }
 .unten .wirkung.fehler { color: var(--schlecht); }
+.unten .wirkung.achtung { color: var(--achtung); }
+/* Zustand eines Themas als Punkt oben rechts auf der Kachel: data-status="ok" (grün) oder "pruefen" (orange); die Steuerung setzt ihn */
+.kacheln button { position: relative; }
+.kacheln button[data-status]::after { content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; }
+.kacheln button[data-status="ok"]::after { background: var(--gut); }
+.kacheln button[data-status="pruefen"]::after { background: var(--achtung); }
+.kacheln button[aria-current="true"][data-status]::after { box-shadow: 0 0 0 1.5px var(--auf-messing); }
 .kacheln { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .kacheln button {
   min-width: 0; height: 36px; padding: 0 2px; border: 1px solid var(--feld-rand); border-radius: 6px; background: none; color: var(--tinte);

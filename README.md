@@ -1,15 +1,18 @@
-# Portfolio
+# Tragweite
+
+Die App heißt seit Fassung 2.0 „Tragweite“ (für eine spätere englische Fassung vorgemerkt: „Timevice“). Repository,
+Datenbankfunktionen (`pf_*`) und interne Namen heißen weiter „portfolio“.
 
 Installierbare PWA: Vermögensübersicht auf iPhone und Rechner. Die Zahlen kommen von einem Programm auf dem
 eigenen Rechner, das die Bankdaten aus Hibiscus liest, **dort verschlüsselt** und hochlädt. Die Datenbank und
 dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf einem Gerät mit dem App-Kennwort.
 
-- **Frontend:** statische PWA ohne Build-Schritt (`public/`), mobil zuerst, Deutsch, hell/dunkel nach System,
+- **Frontend:** statische PWA ohne Build-Schritt (`public/`), mobil zuerst, Deutsch, nur dunkel (Gestaltung „Privatbank“: Flaschengrün und Messing, Schrift Newsreader und Instrument Sans),
   Schrift liegt im Repository (keine Anfragen an Dritte)
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 1.12 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 2.0 (neues Layout, Name und Icon) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Banken (Konten und Depots)

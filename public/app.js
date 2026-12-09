@@ -210,6 +210,7 @@ function aktualisiereAktion() {
   vw.disabled = !dirty; sp.disabled = (!dirty && !S.planAlt) || fehler.length > 0; // ein umgerechneter Plan lässt sich auch unverändert speichern
   wirkung.classList.toggle("fehler", fehler.length > 0);
   const r = fehler.length ? null : ergebnis(wirksam(S.stand, plan));
+  wirkung.classList.toggle("achtung", !!r && !!(r.aufgebrauchtAb || r.lueckeAb)); // Lücke oder aufgebraucht: in Orange
   if (fehler.length) wirkung.textContent = fehler[0] + (fehler.length > 1 ? ` (und ${fehler.length - 1} weitere)` : "");
   else wirkung.textContent = (dirty ? "Noch nicht gespeichert. " : "")
       + (r.aufgebrauchtAb ? `Vermögen aufgebraucht ${monatText(r.aufgebrauchtAb)}.` : r.lueckeAb ? `Lücke ab ${monatText(r.lueckeAb)}.` : `Reicht ohne Lücke bis ${monatText(r.ende)}.`);
