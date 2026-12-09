@@ -117,6 +117,7 @@ function htmlKredit(pfad, k, i, klasse, immoWahl = null) {
       ${zeile(zelle(2, "Restschuld heute €", zahlfeld(`${p}${T}heute`, k.heute, "Restschuld heute in €")), zelle(2, "Rate € im Monat", zahlfeld(`${p}${T}rate`, k.rate, "Rate im Monat in €", "0")))}
       ${zeile(datum("Vertragsende", `${p}${T}ende`, k.ende, "Vertragsende"), zelle(2, "Restschuld am Ende €", zahlfeld(`${p}${T}restAmEnde`, k.restAmEnde, "Restschuld am Vertragsende in €", "0")))}
       ${zeile(zelle(4, "Am Vertragsende", wahl(`${p}${T}amEnde`, k.amEnde ?? "", AM_ENDE_WAHL, "Was am Vertragsende mit der Restschuld geschieht")))}
+      <p class="hin merk" data-tilgt-durch hidden></p>
       <div data-anschluss${k.amEnde === "anschluss" ? "" : " hidden"}>
         ${zeile(zelle(1, "Zins %", zahlfeld(`${p}${T}zins`, k.zins, "Zins der Anschlussfinanzierung in Prozent im Jahr")), zelle(1, "Tilgung %", zahlfeld(`${p}${T}tilgung`, k.tilgung, "Anfängliche Tilgung der Anschlussfinanzierung in Prozent im Jahr", "0")),
           datum("Ablösen, falls geplant", `${p}${T}abloesung`, k.abloesung, "Ablösung des Folgekredits"))}
@@ -175,6 +176,8 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt") {
   const rohKredite = [...liste(f.immobilien).flatMap((w) => liste(w.kredite).map((k) => [k.id, k.name?.trim() || "Kredit", w.name?.trim() || "Immobilie"])), ...liste(f.kredite).map((k) => [k.id, k.name?.trim() || "Kredit", ""])].filter(([id]) => id);
   const alleKredite = rohKredite.map(([id, name, immo]) => [id, immo && rohKredite.filter((x) => x[1] === name).length > 1 ? `${name} (${immo})` : name]);
 
+  const mitPerson = liste(f.personen).length >= 2; // die Wahl der Person gibt es ab zwei Personen; sonst bleibt die Zuordnung verdeckt erhalten
+
   // ---- Haushalt
   const umgestellt = info.umgestellt === "v08" ? abschnitt("Neue Fassung der App", kasten(`<p class="satz">Der Plan stammt aus einer früheren Fassung und ist umgerechnet. Bitte einmal durchgehen und speichern:</p>
       <ul class="schritte"><li>Ziele: Dort steht nur noch, was ihr über die fixen Ausgaben hinaus zum Leben wollt.</li>
@@ -201,22 +204,28 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt") {
 
   // ---- Ausgaben
   const feste = liste(f.ausgaben).map((a, i) => `<div class="karte">${kkopf("Feste Ausgabe", "ausgaben", i, "Feste Ausgabe")}
-      ${zeile(zelle(4, "Name", eingabe(`ausgaben${T}${i}${T}name`, a.name, { ph: "z. B. Vereine", name: "Name der festen Ausgabe" })))}
+      ${mitPerson ? zeile(zelle(2, "Name", eingabe(`ausgaben${T}${i}${T}name`, a.name, { ph: "z. B. Vereine", name: "Name der festen Ausgabe" })), zelle(2, "Person", wahl(`ausgaben${T}${i}${T}person`, a.person ?? "", personWahl(f), "Person, zu der die Ausgabe gehört")))
+        : zeile(zelle(4, "Name", eingabe(`ausgaben${T}${i}${T}name`, a.name, { ph: "z. B. Vereine", name: "Name der festen Ausgabe" }))) + verdeckt(`ausgaben${T}${i}${T}person`, a.person ?? "")}
       ${zeile(zelle(2, "€ im Monat", zahlfeld(`ausgaben${T}${i}${T}betrag`, a.betrag, "Betrag in € im Monat")), datum("Ende, falls befristet", `ausgaben${T}${i}${T}bis`, a.bis, "Ende"))}</div>`).join("");
   const ausgaben = `${abschnitt("Feste Ausgaben", `${feste}${dazu("ausgaben", "Feste Ausgabe hinzufügen", "ausgabe")}`)}
     ${abschnitt("Einmalige Ausgaben", `${einmal("abfluss")}${dazu("einmal", "Ausgabe hinzufügen", "abfluss")}`)}`;
 
-  // ---- Versicherungen
+  // ---- Versicherungen: „nur Beitrag“ (Haftpflicht, Krankenversicherung) oder „mit Auszahlung“ (Lebensversicherung)
+  const ART_WAHL = [["beitrag", "nur Beitrag"], ["auszahlung", "mit Auszahlung"]];
   const versicherungen = abschnitt("Versicherungen", `${liste(f.versicherungen).map((w, i) => {
-    const p = `versicherungen${T}${i}`;
+    const p = `versicherungen${T}${i}`, art = w.art === "auszahlung" ? "auszahlung" : "beitrag";
+    const artFeld = wahl(`${p}${T}art`, art, ART_WAHL, "Art der Versicherung");
     return `<div class="karte" data-versicherung="${esc(p)}">${verdeckt(`${p}${T}id`, w.id)}${kkopf("Versicherung", "versicherungen", i, "Versicherung")}
-      ${zeile(zelle(4, "Name", eingabe(`${p}${T}name`, w.name, { ph: "z. B. Lebensversicherung", name: "Name der Versicherung" })))}
-      ${zeile(zelle(2, "Beitrag € im Monat", zahlfeld(`${p}${T}beitrag`, w.beitrag, "Beitrag in € im Monat", "ohne")), datum("Beitrag endet", `${p}${T}beitragBis`, w.beitragBis, "Ende des Beitrags"))}
-      <h3>Auszahlung, falls vereinbart</h3>
-      ${zeile(zelle(2, "Erwartete Auszahlung €", zahlfeld(`${p}${T}auszahlung`, w.auszahlung, "Erwartete Auszahlung in €")), datum("Im Monat", `${p}${T}verkauf`, w.verkauf, "Auszahlung", { alter: true }))}
-      <div data-auszahlung-mehr hidden>
+      ${zeile(zelle(4, "Name", eingabe(`${p}${T}name`, w.name, { ph: "z. B. Haftpflicht", name: "Name der Versicherung" })))}
+      ${mitPerson ? zeile(zelle(2, "Art", artFeld), zelle(2, "Person", wahl(`${p}${T}person`, w.person ?? "", personWahl(f), "Person, zu der die Versicherung gehört"))) : zeile(zelle(4, "Art", artFeld)) + verdeckt(`${p}${T}person`, w.person ?? "")}
+      ${zeile(zelle(2, "Beitrag € im Monat", zahlfeld(`${p}${T}beitrag`, w.beitrag, "Beitrag in € im Monat")), datum("Beitrag endet", `${p}${T}beitragBis`, w.beitragBis, "Ende des Beitrags"))}
+      <div data-auszahlung-teil${art === "auszahlung" ? "" : " hidden"}>
+        <h3>Auszahlung</h3>
+        ${zeile(zelle(2, "Erwartete Auszahlung €", zahlfeld(`${p}${T}auszahlung`, w.auszahlung, "Erwartete Auszahlung in €")), datum("Im Monat", `${p}${T}verkauf`, w.verkauf, "Auszahlung", { alter: true, personFeld: `${p}${T}person` }))}
         ${zeile(zelle(2, "Wert heute €", zahlfeld(`${p}${T}wert`, w.wert, "Wert heute in €", "0")), zelle(2, "Kosten und Steuern %", zahlfeld(`${p}${T}kosten`, w.kosten, "Kosten und Steuern bei der Auszahlung in Prozent", "0")))}
-        ${zeile(zelle(2, "Assetklasse bis dahin", wahl(`${p}${T}klasse`, w.klasse ?? "Sonstiges", WERT_KLASSEN, "Assetklasse bis zur Auszahlung")), zelle(2, "Tilgt den Kredit", wahl(`${p}${T}tilgt`, w.tilgt ?? "", [["", "keinen"], ...alleKredite], "Kredit, der aus der Auszahlung getilgt wird")))}
+        ${zeile(zelle(2, "Assetklasse bis dahin", wahl(`${p}${T}klasse`, w.klasse ?? "Sonstiges", WERT_KLASSEN, "Assetklasse bis zur Auszahlung")))}
+        ${zeile(zelle(4, "Tilgt den Kredit", wahl(`${p}${T}tilgt`, w.tilgt ?? "", [["", "keinen"], ...alleKredite], "Kredit, der aus der Auszahlung getilgt wird")))}
+        ${alleKredite.length ? hin("Die Kredite stehen nach zeitlicher Nähe: zuerst der, dessen Vertragsende am nächsten an der Auszahlung liegt.") : ""}
         <div data-zwischen hidden><p class="bez"><span>Zwischenfinanzierung bis zur Auszahlung</span></p>${zeile(zelle(2, "Zins % im Jahr", zahlfeld(`${p}${T}zins`, w.zins, "Zins der Zwischenfinanzierung in Prozent im Jahr")), zelle(2, "Tilgung % im Jahr", zahlfeld(`${p}${T}tilgung`, w.tilgung, "Tilgung der Zwischenfinanzierung in Prozent im Jahr", "0")))}</div>
         <p class="hin" data-zwischen-hinweis></p>
         ${htmlZiele(p, w, "Was nach der Tilgung bleibt, fließt in")}</div></div>`;
@@ -299,8 +308,9 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt") {
 /**
  * Abhängige Anzeigen im Formular, nach dem Zeichnen und bei jeder Eingabe:
  *  – Kredit: Zins, Tilgung und Ablösung gibt es nur bei „Anschlussfinanzierung“; darunter die Rate, die sich ergibt.
- *  – Versicherung: die Felder zur Auszahlung erscheinen, sobald eine Auszahlung eingetragen ist; Zins und Tilgung der
- *    Zwischenfinanzierung nur, wenn die Auszahlung nach dem Vertragsende des Kredits kommt.
+ *  – Versicherung: die Felder zur Auszahlung gibt es nur bei der Art „mit Auszahlung“; die Kredite zur Tilgung stehen
+ *    nach zeitlicher Nähe zur Auszahlung; Zins und Tilgung der Zwischenfinanzierung nur, wenn die Auszahlung nach dem
+ *    Vertragsende des Kredits kommt. Am Kredit steht, welche Versicherung ihn tilgt.
  *  – Wert: Verkauf, Kosten und Ziele nur, wenn er nicht laufend entnehmbar ist.
  *  – Alter neben einem Monat; leere Auswahlfelder in blasser Schrift.
  * gewechselt: das Feld, das eben geändert wurde (beim Wechsel einer Auswahl werden abhängige Felder geleert).
@@ -332,13 +342,26 @@ export function zeigeAbhaengiges(root, gewechselt = null) {
       ? "Restschuld am Vertragsende, Zins und Tilgung eintragen: Daraus ergibt sich die neue Rate."
       : `Neuer Kredit über ${eur(rest)}${ende ? ` nach dem Vertragsende ${zeigeMonat(ende)}` : ""}: Rate ${eur(a.rate)} im Monat, ${dauer}.`;
   }
+  const tilger = new Map(); // Kennung des Kredits -> Versicherungen, die ihn tilgen
   for (const box of root.querySelectorAll("[data-versicherung]")) {
-    const p = box.dataset.versicherung, mehr = box.querySelector("[data-auszahlung-mehr]"), teil = box.querySelector("[data-zwischen]"), hinweis = box.querySelector("[data-zwischen-hinweis]");
-    const k = kredite.get(wert(`${p}${T}tilgt`)), am = leseMonat(wert(`${p}${T}verkauf`));
-    mehr.hidden = !(wert(`${p}${T}verkauf`) || wert(`${p}${T}auszahlung`).trim() || wert(`${p}${T}wert`).trim() || wert(`${p}${T}tilgt`) || wert(`${p}${T}kosten`).trim()
-      || [...mehr.querySelectorAll(`[data-f^="${CSS.escape(`${p}${T}ziele${T}`)}"]`)].some((x) => x.value.trim() !== ""));
+    const p = box.dataset.versicherung, mit = wert(`${p}${T}art`) === "auszahlung", ganz = box.querySelector("[data-auszahlung-teil]"), teil = box.querySelector("[data-zwischen]"), hinweis = box.querySelector("[data-zwischen-hinweis]");
+    if (!mit && gewechselt === el(`${p}${T}art`)) { // „nur Beitrag“ gewählt: was zur Auszahlung eingetragen war, entfällt
+      for (const n of ["verkauf", "auszahlung", "wert", "kosten", "tilgt", "zins", "tilgung"]) leere(`${p}${T}${n}`);
+      for (const x of ganz.querySelectorAll(`[data-f^="${CSS.escape(`${p}${T}ziele${T}`)}"]`)) x.value = "";
+    }
+    ganz.hidden = !mit;
+    if (!mit) continue;
+    const am = leseMonat(wert(`${p}${T}verkauf`)), wahlKredit = el(`${p}${T}tilgt`);
+    // Kredite zur Auswahl: mit Vertragsende und Abstand zur Auszahlung, der zeitlich nächste zuerst
+    const gewaehlt = wahlKredit.value, nah = (k) => (k.ende && am ? Math.abs(monatNr(k.ende) - monatNr(am)) : Infinity);
+    const abstand = (k) => { if (!k.ende || !am) return ""; const d = monatNr(am) - monatNr(k.ende); return d === 0 ? ", im selben Monat" : `, ${Math.abs(d)} Mon. ${d > 0 ? "vor" : "nach"} der Auszahlung`; };
+    const zurWahl = [...kredite].filter(([id]) => id).sort((a, b) => nah(a[1]) - nah(b[1]) || String(a[1].ende ?? "9").localeCompare(String(b[1].ende ?? "9")));
+    wahlKredit.replaceChildren(new Option("keinen", ""), ...zurWahl.map(([id, k]) => new Option(`${k.name}${k.ende ? `: endet ${zeigeMonat(k.ende)}${abstand(k)}` : ""}`, id)));
+    wahlKredit.value = zurWahl.some(([id]) => id === gewaehlt) ? gewaehlt : "";
+    const k = kredite.get(wahlKredit.value);
+    if (k) tilger.set(wahlKredit.value, [...(tilger.get(wahlKredit.value) ?? []), { name: wert(`${p}${T}name`).trim() || "Versicherung", am }]);
     const spaeter = Boolean(k && k.ende && am && am > k.ende), fragen = spaeter && !k.an;
-    if (!fragen && (gewechselt === el(`${p}${T}tilgt`) || gewechselt?.dataset.fm === `${p}${T}verkauf` || gewechselt?.dataset.fj === `${p}${T}verkauf`)) for (const n of ["zins", "tilgung"]) leere(`${p}${T}${n}`);
+    if (!fragen && (gewechselt === wahlKredit || gewechselt?.dataset.fm === `${p}${T}verkauf` || gewechselt?.dataset.fj === `${p}${T}verkauf`)) for (const n of ["zins", "tilgung"]) leere(`${p}${T}${n}`);
     teil.hidden = !fragen;
     hinweis.hidden = !k;
     if (!k) { hinweis.textContent = ""; continue; }
@@ -349,6 +372,12 @@ export function zeigeAbhaengiges(root, gewechselt = null) {
     const dauer = monatNr(am) - monatNr(k.ende);
     hinweis.textContent = `„${k.name}“ endet ${zeigeMonat(k.ende)}, die Auszahlung kommt ${zeigeMonat(am)}: ${dauer} ${dauer === 1 ? "Monat" : "Monate"} Zwischenfinanzierung`
       + (k.an ? " zu den Bedingungen der Anschlussfinanzierung am Kredit." : a === null ? ". Bitte Zins und Tilgung eintragen." : `, Rate ${eur(a.rate)} im Monat.`);
+  }
+  // am Kredit steht, welche Versicherung ihn tilgt
+  for (const box of root.querySelectorAll("[data-kredit]")) {
+    const durch = tilger.get(wert(`${box.dataset.kredit}${T}id`)) ?? [], merk = box.querySelector("[data-tilgt-durch]");
+    merk.hidden = durch.length === 0;
+    merk.textContent = durch.length ? `Wird getilgt aus der Versicherung ${durch.map((v) => `„${v.name}“${v.am ? ` (Auszahlung ${zeigeMonat(v.am)})` : ""}`).join(" und ")}. Einstellen unter „Versicherungen“.` : "";
   }
   for (const box of root.querySelectorAll("[data-wert]")) {
     const p = box.dataset.wert, laufend = wert(`${p}${T}liquide`) === "ja", teil = box.querySelector("[data-verkauf-teil]");
@@ -406,8 +435,8 @@ export const LEERE_ZEILE = {
   person: () => ({ name: "", geburt: "" }),
   phase: () => ({ ab: "", betrag: "" }),
   einnahme: () => ({ name: "", ab: "", bis: "", betrag: "", steigerung: "", person: "", objekt: "" }),
-  ausgabe: () => ({ name: "", betrag: "", bis: "" }),
-  versicherung: () => ({ id: "", name: "", beitrag: "", beitragBis: "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [] }),
+  ausgabe: () => ({ name: "", betrag: "", bis: "", person: "" }),
+  versicherung: () => ({ id: "", art: "beitrag", person: "", name: "", beitrag: "", beitragBis: "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [] }),
   zufluss: () => ({ name: "", am: "", art: "zufluss", betrag: "", ziele: [] }),
   abfluss: () => ({ name: "", am: "", art: "abfluss", betrag: "", ziele: [] }),
   kredit: () => ({ id: kennung("k"), objekt: "", name: "", heute: "", ende: "", restAmEnde: "", rate: "", amEnde: "", zins: "", tilgung: "", abloesung: "", abloesungAus: "" }),

@@ -85,7 +85,7 @@ test("Prüfungen: fertige Sätze, mit Fehlern wird nicht gespeichert", () => {
   assert.ok(f1((f) => { f.versicherungen.push({ ...f.versicherungen[0], id: "", name: "Zweite Police" }); return f; }).includes("Versicherungen: Ein Kredit kann nur von einer Auszahlung getilgt werden."));
   assert.ok(f1((f) => { f.versicherungen[0].tilgt = "k1"; return f; })[0].includes("hat schon eine Anschlussfinanzierung"));
   assert.equal(f1((f) => { f.versicherungen[0].verkauf = "-09"; return f; })[0], "Versicherung „Police Muster“, Auszahlung im Monat: Monat und Jahr wählen.", "nur der Monat gewählt");
-  assert.deepEqual(f1((f) => { f.versicherungen[1].beitrag = ""; return f; }), ["Versicherung „Krankenversicherung“: Beitrag oder Auszahlung eintragen."]);
+  assert.deepEqual(f1((f) => { f.versicherungen[1].beitrag = ""; return f; }), ["Versicherung „Krankenversicherung“: Beitrag eintragen."]);
   assert.deepEqual(f1((f) => { f.versicherungen[0].beitragBis = "2030-01"; return f; }), ["Versicherung „Police Muster“: „Beitrag bis“ ohne Beitrag."]);
   assert.deepEqual(f1((f) => { f.korrektur = { ab: "1.1.2026", bis: "2026", betrag: "100" }; return f; }), ["Konten und Depots, Korrektur: „von“ und „bis“ als Datum, zum Beispiel 01.01.2026, oder alle drei Felder leeren."]);
   assert.deepEqual(hin(musterPlan(), (f) => { f.korrektur = { ab: "1.1.2026", bis: "30.06.2026", betrag: "11.500" }; return f; }).plan.korrektur, { ab: "2026-01-01", bis: "2026-06-30", betrag: 11500 });
@@ -197,6 +197,35 @@ test("Versicherungen: Beitrag und Auszahlung in einer Karte; der Beitrag endet m
   assert.equal(fuerSpeicher(neu).ausgaben.find((a) => a.name === "Police Muster").bis, 69);
   // Reihenfolge der festen Ausgaben zählt beim Vergleich nicht
   assert.ok(gleich({ ...neu, ausgaben: [...neu.ausgaben].reverse() }, neu));
+});
+
+test("Versicherungen und feste Ausgaben: die Art sagt die Karte, die Person dient nur der Ordnung", () => {
+  const plan = musterPlan(), f0 = formAusPlan(plan);
+  assert.deepEqual(f0.versicherungen.map((v) => [v.name, v.art, v.person]), [["Police Muster", "auszahlung", ""], ["Krankenversicherung", "beitrag", ""]]);
+  // „nur Beitrag“ gilt, auch wenn von vorher noch etwas zur Auszahlung in den Feldern steht: Der Wert entfällt, der Beitrag bleibt
+  const nur = hin(plan, (f) => { f.versicherungen[0].art = "beitrag"; f.versicherungen[0].beitrag = "50"; return f; });
+  assert.deepEqual(nur.fehler, []); assert.ok(!nur.plan.werte.some((w) => w.name === "Police Muster"));
+  assert.deepEqual(nur.plan.ausgaben.find((a) => a.name === "Police Muster"), { name: "Police Muster", betrag: 50, bis: null, objekt: null, art: "versicherung" });
+  // „mit Auszahlung“ verlangt die Angaben dazu; eine einfache Versicherung verlangt nur den Beitrag
+  assert.ok(hin(plan, (f) => { f.versicherungen[1].art = "auszahlung"; return f; }).fehler.includes("Versicherung „Krankenversicherung“: Der Monat der Auszahlung fehlt."));
+  assert.deepEqual(hin(plan, (f) => { f.versicherungen.push({ id: "", art: "auszahlung", person: "", name: "", beitrag: "", beitragBis: "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [] }); return f; }).fehler, [], "eine leere neue Karte zählt nicht");
+  // Person: an fester Ausgabe, einfacher Versicherung und Versicherung mit Auszahlung (dort am Wert und am Beitrag)
+  const { plan: neu, fehler } = hin(plan, (f) => {
+    f.ausgaben.push({ name: "Verein", betrag: "40", bis: "", person: "1" });
+    f.versicherungen[1].person = "0"; f.versicherungen[0].person = "1"; f.versicherungen[0].beitrag = "120";
+    return f;
+  });
+  assert.deepEqual(fehler, []);
+  assert.deepEqual(neu.ausgaben.map((a) => [a.name, a.person ?? null]).sort(), [["Krankenversicherung", 0], ["Police Muster", 1], ["Verein", 1]]);
+  assert.equal(neu.werte.find((w) => w.name === "Police Muster").person, 1);
+  const f2 = formAusPlan(neu);
+  assert.deepEqual(f2.versicherungen.map((v) => [v.name, v.person]), [["Police Muster", "1"], ["Krankenversicherung", "0"]]); assert.deepEqual(f2.ausgaben.map((a) => [a.name, a.person]), [["Verein", "1"]]);
+  const wieder = planAusForm(f2, HEUTE, neu); assert.deepEqual(wieder.fehler, []); assert.ok(gleich(wieder.plan, neu));
+  // ohne Zuordnung steht nichts im Plan; eine Person, die es nicht gibt, zählt als ohne Zuordnung; die Rechnung bleibt dieselbe
+  assert.ok(!("person" in plan.ausgaben[0]) && gleich(planAusForm(f0, HEUTE, plan).plan, plan));
+  assert.ok(!("person" in hin(plan, (f) => { f.versicherungen[1].person = "7"; return f; }).plan.ausgaben[0]));
+  const ohnePerson = { ...neu, ausgaben: neu.ausgaben.map(({ person, ...a }) => a), werte: neu.werte.map(({ person, ...w }) => w) };
+  assert.deepEqual(rechne({ ...muster(), plan: neu }).jahre, rechne({ ...muster(), plan: ohnePerson }).jahre);
 });
 
 test("Speicher: der Plan liegt in neuer Form im Fach, daneben ein Abbild in alter Form", () => {

@@ -197,7 +197,8 @@ const kreditForm = (k) => ({
 });
 const einnahmeForm = (x) => ({ name: x.name, ab: x.ab ?? "", bis: x.bis ?? "", betrag: zeigeBetrag(x.betrag), steigerung: zeigeProzent(x.steigerung), person: leer(x.person) ? "" : String(x.person) });
 const einkunftForm = (x) => ({ ...einnahmeForm(x), objekt: "" });
-const ausgabeForm = (x) => ({ name: x.name, betrag: zeigeBetrag(x.betrag), bis: x.bis ?? "" });
+const personForm = (n) => (leer(n) ? "" : String(n));
+const ausgabeForm = (x) => ({ name: x.name, betrag: zeigeBetrag(x.betrag), bis: x.bis ?? "", person: personForm(x.person) });
 
 /**
  * Plan -> Formular (alles als Text, so wie es in den Feldern steht), gegliedert nach den Themen der Einstellungen:
@@ -224,10 +225,10 @@ export function formAusPlan(plan) {
     ausgaben: ausgaben.filter((x) => x.art !== "versicherung").map(ausgabeForm),
     versicherungen: [
       ...auszahlungen.map((w) => ({
-        id: w.id ?? "", name: w.name, beitrag: zeigeBetrag(beitrag.get(w.id)?.betrag ?? null), beitragBis: beitrag.get(w.id)?.bis ?? "", klasse: w.klasse, wert: zeigeBetrag(w.wert || null),
+        id: w.id ?? "", art: "auszahlung", person: personForm(w.person ?? beitrag.get(w.id)?.person), name: w.name, beitrag: zeigeBetrag(beitrag.get(w.id)?.betrag ?? null), beitragBis: beitrag.get(w.id)?.bis ?? "", klasse: w.klasse, wert: zeigeBetrag(w.wert || null),
         verkauf: w.verkauf ?? "", auszahlung: zeigeBetrag(w.auszahlung || null), tilgt: w.tilgt ?? "", zins: zeigeProzent(w.zwischen?.zins), tilgung: zeigeProzent(w.zwischen?.tilgung), kosten: zeigeProzent(w.kosten || null), ziele: zieleForm(w.ziele),
       })),
-      ...ausgaben.filter((x) => x.art === "versicherung").map((x) => ({ id: "", name: x.name, beitrag: zeigeBetrag(x.betrag), beitragBis: x.bis ?? "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [] })),
+      ...ausgaben.filter((x) => x.art === "versicherung").map((x) => ({ id: "", art: "beitrag", person: personForm(x.person), name: x.name, beitrag: zeigeBetrag(x.betrag), beitragBis: x.bis ?? "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [] })),
     ],
     einmal: (plan.einmal ?? []).map((x) => ({ name: x.name, am: x.am ?? "", art: x.betrag < 0 ? "abfluss" : "zufluss", betrag: zeigeBetrag(Math.abs(x.betrag)), ziele: x.betrag < 0 ? [] : zieleForm(x.ziele) })),
     kredite: (plan.schulden ?? []).filter((k) => !beim(k)).map(kreditForm),
@@ -321,14 +322,18 @@ export function planAusForm(f, heute, alt = null) {
   };
   const roheWerte = [];
   liste(f.immobilien).filter((x) => !(leer(x.name) && leer(x.wert))).forEach((x, i) => roheWerte.push(["immobilie", x, `Immobilie „${name(x.name) || i + 1}“`]));
-  // Versicherungen: mit Auszahlung ein Wert, der zu seinem Monat ausgezahlt wird (samt Beitrag bis dahin); ohne Auszahlung nur der Beitrag
-  const hatAuszahlung = (x) => !leer(x.verkauf) || !leer(x.auszahlung) || !leer(x.wert) || !leer(x.tilgt) || !leer(x.kosten) || liste(x.ziele).some((t) => !(leer(t?.klasse) && leer(t?.anteil)));
-  liste(f.versicherungen).filter((x) => !(leer(x.name) && leer(x.beitrag) && leer(x.beitragBis) && !hatAuszahlung(x))).forEach((x, i) => {
+  // Versicherungen: mit Auszahlung ein Wert, der zu seinem Monat ausgezahlt wird (samt Beitrag bis dahin); ohne Auszahlung nur der Beitrag.
+  // Welche Art es ist, sagt die Karte (art: "beitrag" | "auszahlung"); fehlt die Angabe, entscheidet, ob etwas zur Auszahlung eingetragen ist.
+  // Zuordnung zu einer Person (feste Ausgaben, Versicherungen): nur Ordnung und Anzeige, die Rechnung nutzt sie nicht
+  const personVon = (x) => { const n = leer(x.person) ? null : Number(x.person); return Number.isInteger(n) && n >= 0 && n < personen.length ? { person: n } : {}; };
+  const eingetragen = (x) => !leer(x.verkauf) || !leer(x.auszahlung) || !leer(x.wert) || !leer(x.tilgt) || !leer(x.kosten) || liste(x.ziele).some((t) => !(leer(t?.klasse) && leer(t?.anteil)));
+  const hatAuszahlung = (x) => (x.art === "beitrag" ? false : x.art === "auszahlung" ? true : eingetragen(x));
+  liste(f.versicherungen).filter((x) => !(leer(x.name) && leer(x.beitrag) && leer(x.beitragBis) && !(x.art !== "beitrag" && eingetragen(x)))).forEach((x, i) => {
     const was = `Versicherung „${name(x.name) || i + 1}“`;
     if (hatAuszahlung(x)) { roheWerte.push(["auszahlung", x, was]); return; }
-    const a = { name: name(x.name), betrag: leer(x.beitrag) ? null : zahl(x.beitrag, `${was}, Beitrag`, 0, 1e6), bis: optMonat(x.beitragBis, `${was}, Beitrag bis`), objekt: null, art: "versicherung" };
+    const a = { name: name(x.name), betrag: leer(x.beitrag) ? null : zahl(x.beitrag, `${was}, Beitrag`, 0, 1e6), bis: optMonat(x.beitragBis, `${was}, Beitrag bis`), objekt: null, art: "versicherung", ...personVon(x) };
     if (!a.name) fehler.push(`${was}: Name fehlt.`);
-    if (leer(x.beitrag)) fehler.push(`${was}: Beitrag oder Auszahlung eintragen.`);
+    if (leer(x.beitrag)) fehler.push(`${was}: Beitrag eintragen.`);
     ausgaben.push(a);
   });
   liste(f.werte).filter((x) => !(leer(x.name) && leer(x.wert))).forEach((x, i) => roheWerte.push(["wert", x, `Sonstiger Wert „${name(x.name) || i + 1}“`]));
@@ -352,7 +357,8 @@ export function planAusForm(f, heute, alt = null) {
       if (!leer(x.auszahlung)) w.auszahlung = zahl(x.auszahlung, `${was}, erwartete Auszahlung`, 0, 1e9);
       if (!(w.auszahlung > 0) && w.auszahlung !== null && !(w.wert > 0) && w.wert !== null) fehler.push(`${was}: Erwartete Auszahlung oder Wert heute eintragen.`);
       if (!leer(x.tilgt)) { w.tilgt = String(x.tilgt); w.zwischenRoh = { zins: x.zins, tilgung: x.tilgung, was }; }
-      if (!leer(x.beitrag)) ausgaben.push({ name: w.name, betrag: zahl(x.beitrag, `${was}, Beitrag`, 0, 1e6), bis: optMonat(x.beitragBis, `${was}, Beitrag bis`), objekt: id, art: "versicherung" });
+      Object.assign(w, personVon(x));
+      if (!leer(x.beitrag)) ausgaben.push({ name: w.name, betrag: zahl(x.beitrag, `${was}, Beitrag`, 0, 1e6), bis: optMonat(x.beitragBis, `${was}, Beitrag bis`), objekt: id, art: "versicherung", ...personVon(x) });
       else if (!leer(x.beitragBis)) fehler.push(`${was}: „Beitrag bis“ ohne Beitrag.`);
     }
     if (art === "immobilie") {
@@ -397,7 +403,7 @@ export function planAusForm(f, heute, alt = null) {
   if (new Set(abs).size !== abs.length) fehler.push("Ziele: Jeder Monat darf nur einmal vorkommen (eine Stufe ohne Monat gilt ab sofort).");
   liste(f.ausgaben).filter((x) => !(leer(x.name) && leer(x.betrag) && leer(x.bis))).forEach((x, i) => {
     const was = `Feste Ausgabe „${name(x.name) || i + 1}“`;
-    const a = { name: name(x.name), betrag: zahl(x.betrag, `${was}, Betrag`, 0, 1e6), bis: optMonat(x.bis, `${was}, bis`), objekt: null, art: "ausgabe" };
+    const a = { name: name(x.name), betrag: zahl(x.betrag, `${was}, Betrag`, 0, 1e6), bis: optMonat(x.bis, `${was}, bis`), objekt: null, art: "ausgabe", ...personVon(x) };
     if (!a.name) fehler.push(`Feste Ausgabe, Zeile ${i + 1}: Name fehlt.`);
     ausgaben.push(a);
   });
