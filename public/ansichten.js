@@ -136,7 +136,7 @@ function htmlJahr(stand, heute, { titel, mitMonaten }) {
     const zurueck = j.monate.filter((m) => m.rein >= 0.5).map((m) => `${eur(m.rein)} im ${MONATSNAME[Number(m.monat.slice(5, 7)) - 1]}`);
     const z = stand.zaehlung ?? {};
     monate = `<h3>Je Monat</h3><svg class="zeichnung" data-zeichnung="monate" role="img" aria-label="Entnahmen je Monat ${j.jahr} gegen den Plan von ${eur(j.planMonat)} im Monat"></svg>
-      <p class="klein">${zurueck.length ? `Zurück kamen ${und(zurueck)}${j.brutto ? "; sie sind nicht abgezogen (Zählweise brutto)" : ""}. ` : ""}Gezählt ${z.buchungen ?? 0} Buchungen, ohne Überweisungen zwischen eigenen Konten (${z.umbuchungen ?? 0}), Wertpapiergeschäfte und doppelte Buchungen (${z.dubletten ?? 0}).</p>`;
+      <p class="klein">${zurueck.length ? `Zurück kamen ${und(zurueck)}${j.brutto ? "; sie sind nicht abgezogen (Zählweise brutto)" : ""}. ` : ""}Gezählt ${z.buchungen ?? 0} Buchungen, ohne Überweisungen zwischen eigenen Konten (${z.umbuchungen ?? 0}), Wertpapiergeschäfte und doppelte Buchungen (${z.dubletten ?? 0}).</p>${htmlMonatsTabelle(ergebnis(stand))}`;
   }
   return `<section class="feld"><header><h2>${titel(j.jahr)}</h2>${marke(ur.klasse, ur.icon, ur.text)}</header>
     <p class="kern">${kern}</p>
@@ -146,6 +146,16 @@ function htmlJahr(stand, heute, { titel, mitMonaten }) {
     <div class="trio"><div><p class="was">Jahresplan</p><p class="wie">${eur(j.jahresplan)}</p></div><div><p class="was">Entnommen</p><p class="wie">${eur(j.ist)}</p></div>
       <div><p class="was">${j.frei >= 0 ? "Noch frei" : "Darüber"}</p><p class="wie${j.frei < 0 ? " minus" : ""}">${eur(Math.abs(j.frei))}</p></div></div>
     ${mitMonaten ? `<p class="klein">${grundText(e)}</p>` : ""}</section>`;
+}
+
+/** Alle gezählten Monate seit Beginn der Zählung als aufklappbare Tabelle (unter den Säulen der Jahreskarte). */
+function htmlMonatsTabelle(r) {
+  const zeilen = r.monate.map((m) => `<tr><td>${monat(m.monat)}</td><td class="r">${zahl(m.raus)}</td><td class="r">${m.rein > 0 ? zahl(m.rein) : "–"}</td></tr>`).join("")
+    + (r.korrektur ? `<tr class="jetzt"><td>${datum(r.korrektur.ab)} bis ${datum(r.korrektur.bis)}<span class="unter">von Hand vorgegeben</span></td><td class="r">${zahl(r.korrektur.betrag)}</td><td class="r">–</td></tr>` : "");
+  if (!zeilen) return "";
+  return `<details class="klappe leise"><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span>Alle Monate als Tabelle</span></summary>
+    <table class="tab"><thead><tr><th>Monat</th><th class="r">Entnahmen in €</th><th class="r">Zuflüsse</th></tr></thead><tbody>${zeilen}</tbody>
+    <tfoot><tr class="summe"><td>Zusammen</td><td class="r">${zahl(r.abfluss)}</td><td class="r"></td></tr></tfoot></table></details>`;
 }
 
 // ---------------------------------------------------------------- Überblick
@@ -184,7 +194,7 @@ export function htmlUeberblick(stand, heute, zufall = null) {
 function amEndeText(k, plan) {
   const wert = (plan.werte ?? []).find((w) => w.tilgt && w.tilgt === k.id);
   if (!(k.restAmEnde > 0)) return "";
-  if (wert) return `dann ${eur(k.restAmEnde)} aus der Auszahlung ${esc(wert.name)} (${monatJahr(wert.verkauf)})`;
+  if (wert) return `dann aus ${esc(wert.name)} ${monatJahr(wert.verkauf)}`;
   if (k.anschluss) return `dann Anschluss ${stueck(k.anschluss.zins)} % / ${stueck(k.anschluss.tilgung)} %${k.anschluss.abloesung ? `, Ablösung ${monatJahr(k.anschluss.abloesung)}${k.anschluss.abloesungAus ? ` aus ${esc(KURZ(k.anschluss.abloesungAus))}` : ""}` : ""}`;
   return `dann ${eur(k.restAmEnde)} zu tilgen${k.tilgungAus ? ` aus ${esc(KURZ(k.tilgungAus))}` : ""}`;
 }
@@ -257,7 +267,7 @@ export function htmlVermoegen(stand) {
 
 // ---------------------------------------------------------------- Entnahmen
 export function htmlEntnahmen(stand, heute) {
-  const r = ergebnis(stand), u = ueberblick(stand, heute), plan = r.plan;
+  const r = ergebnis(stand), plan = r.plan;
 
   let deckung;
   if (r.hatVerlauf && r.nettoEntnahmenVerlauf > 0) {
@@ -285,10 +295,7 @@ export function htmlEntnahmen(stand, heute) {
   const einnahmen = (plan.einnahmen ?? []).map((e) => `<li><span class="name">${esc(e.name)}<span class="unter">${[zeitraum(e), steigt(e)].filter(Boolean).join(", ") || "läuft"}</span></span><span class="wert">${eur(e.betrag)}</span></li>`).join("");
   const feste = (plan.ausgaben ?? []).map((a) => `<li><span class="name">${esc(a.name)}<span class="unter">${a.bis ? `bis ${monatJahr(a.bis)}` : "ohne Ende"}</span></span><span class="wert">${eur(a.betrag)}</span></li>`).join("");
 
-  const mon = r.monate.map((m) => `<tr><td>${monat(m.monat)}</td><td class="r">${zahl(m.raus)}</td><td class="r">${m.rein > 0 ? zahl(m.rein) : "–"}</td></tr>`).join("")
-    + (r.korrektur ? `<tr class="jetzt"><td>${datum(r.korrektur.ab)} bis ${datum(r.korrektur.bis)}<span class="unter">von Hand vorgegeben</span></td><td class="r">${zahl(r.korrektur.betrag)}</td><td class="r">–</td></tr>` : "");
-
-  return `<header class="seitenkopf"><h1 class="titel">Entnahmen</h1><p class="untertitel">aus dem Portfolio${u.entnahmen.seit ? `, gezählt seit ${datum(u.entnahmen.seit)}` : ""}</p></header>
+  return `<header class="seitenkopf"><h1 class="titel">Entnahmen</h1><p class="untertitel">aus dem Portfolio</p></header>
     ${htmlJahr(stand, heute, { titel: (jahr) => `Jahr ${jahr}`, mitMonaten: true })}
     <section class="feld"><header><h2>Deckt die Rendite die Entnahmen?</h2></header>${deckung}${ausblick}</section>
     <section class="feld"><header><h2>Bedarf und Einnahmen im Monat</h2></header>
@@ -296,10 +303,7 @@ export function htmlEntnahmen(stand, heute) {
       <ul class="stufen">${stufen}</ul>${legende}
       <p class="klein">${r.festModus === "enthalten" && r.festAnzahl ? "Die festen Ausgaben sind im Betrag zum Leben enthalten." : "Leben: der Betrag aus den Zielen, über die fixen Ausgaben hinaus."}</p></section>
     ${einnahmen || feste ? `<section class="feld"><header><h2>${einnahmen ? "Einnahmen" : "Feste Ausgaben"}</h2></header>
-      ${einnahmen ? `<ul class="liste">${einnahmen}</ul>` : ""}${einnahmen && feste ? `<h3>Feste Ausgaben</h3>` : ""}${feste ? `<ul class="liste">${feste}</ul>` : ""}</section>` : ""}
-    <section class="feld"><header><h2>Entnahmen je Monat</h2><span class="rechts">${eur(r.abfluss)}</span></header>
-      ${mon ? `<details class="klappe leise"><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span>Alle Monate als Tabelle</span></summary>
-        <table class="tab"><thead><tr><th>Monat</th><th class="r">Entnahmen in €</th><th class="r">Zuflüsse</th></tr></thead><tbody>${mon}</tbody></table></details>` : `<p class="satz">Noch keine gezählten Entnahmen.</p>`}</section>`;
+      ${einnahmen ? `<ul class="liste">${einnahmen}</ul>` : ""}${einnahmen && feste ? `<h3>Feste Ausgaben</h3>` : ""}${feste ? `<ul class="liste">${feste}</ul>` : ""}</section>` : ""}`;
 }
 
 // ---------------------------------------------------------------- Plan
@@ -488,22 +492,26 @@ export function htmlPlan(stand, alleJahre, real = true, zufall = null, sicht = "
   const wichtig = wichtigeJahre(r);
   const jeJahr = new Map();
   const merke = (jahr, html) => jeJahr.set(jahr, (jeJahr.get(jahr) ?? "") + html);
-  for (const v of r.verkaeufe) merke(v.jahr, `<span class="unter plus">${v.art === "auszahlung" ? "Auszahlung" : "Verkauf"} ${esc(v.name)}</span>`);
-  for (const x of r.ereignisse) merke(x.jahr, `<span class="unter ${x.art === "zufluss" ? "plus" : x.art === "anschluss" || x.art === "zwischen" ? "" : "minus"}">${wort(x.art)} ${esc(x.name)}</span>`);
+  for (const v of r.verkaeufe) merke(v.jahr, `<span class="notiz-teil plus">${v.art === "auszahlung" ? "Auszahlung" : "Verkauf"} ${esc(v.name)}</span>`);
+  for (const x of r.ereignisse) merke(x.jahr, `<span class="notiz-teil ${x.art === "zufluss" ? "plus" : x.art === "anschluss" || x.art === "zwischen" ? "" : "minus"}">${wort(x.art)} ${esc(x.name)}</span>`);
+  const spalten = 5 + (mitEin ? 1 : 0);
   const zeilen = r.jahre.map((z, i) => {
     if (i === 0) return `<tr><td>heute</td><td class="r">${zahl(z[1] - z[7])}</td><td class="r nur-breit"></td>${mitEin ? `<td class="r"></td>` : ""}<td class="r"></td><td class="r"></td></tr>`;
     if (!alleJahre && !wichtig.has(z[0])) return "";
-    const fehl = z[4] > 0.5 ? `<span class="unter minus">Fehlbetrag ${zahl(z[4] * best(z))}</span>` : "", f = fluss(z), aus = z[6] * f;
-    return `<tr><td><b>${z[0]}</b><span class="unter">${alterZusatz(r, z[0])}</span>${jeJahr.get(z[0]) ?? ""}${fehl}</td><td class="r">${zahl((z[1] - z[7]) * best(z))}</td><td class="r nur-breit">${zahl(z[3] * f)}</td>
-      ${mitEin ? `<td class="r">${zahl(z[5] * f)}</td>` : ""}<td class="r ${aus > 0.5 ? "" : aus < -0.5 ? "plus" : ""}">${zahl(aus)}</td><td class="r ${z[2] < -0.5 ? "minus" : ""}">${zahl(z[2] * f)}</td></tr>`;
+    const fehl = z[4] > 0.5 ? `<span class="notiz-teil minus">Fehlbetrag ${zahl(z[4] * best(z))}</span>` : "", f = fluss(z), aus = z[6] * f;
+    // Ereignisse und Fehlbetrag stehen in einer eigenen Zeile über die ganze Breite, damit die Zahlen Platz behalten
+    const notiz = (jeJahr.get(z[0]) ?? "") + fehl;
+    return `<tr${notiz ? ' class="mit-notiz"' : ""}><td><b>${z[0]}</b><span class="unter">${alterZusatz(r, z[0])}</span></td><td class="r">${zahl((z[1] - z[7]) * best(z))}</td><td class="r nur-breit">${zahl(z[3] * f)}</td>
+      ${mitEin ? `<td class="r">${zahl(z[5] * f)}</td>` : ""}<td class="r ${aus > 0.5 ? "" : aus < -0.5 ? "plus" : ""}">${zahl(aus)}</td><td class="r ${z[2] < -0.5 ? "minus" : ""}">${zahl(z[2] * f)}</td></tr>${notiz ? `<tr class="notiz"><td colspan="${spalten}">${notiz}</td></tr>` : ""}`;
   }).join("");
 
   return `<header class="seitenkopf"><h1 class="titel">Plan</h1><p class="untertitel">Hochrechnung bis ${monatJahr(r.ende)}</p></header>
     <section class="feld"><header><h2>Reichweite</h2>${rw.urteil}</header>
       <p class="kern">${rw.kern}</p>
-      <p class="satz">${rw.satz} Ohne Lücke ginge ein Betrag zum Leben von ${eur(r.nachhaltigMonat)} im Monat${mitInflation ? " in heutiger Kaufkraft" : ""}.</p>
-      <div class="segmente-reihe">${mitInflation ? segmente("Werte in", ["heutige Kaufkraft", kaufkraft, "kaufkraft"], ["künftige Euro", !kaufkraft, "kaufkraft"]) : ""}
-        ${segmente("Darstellung", ["Assetklassen", nachKlassen, "plan-sicht"], ["Bandbreite", !nachKlassen, "plan-sicht"])}</div>
+      <p class="satz">${rw.satz}</p>
+      <p class="ergebnis">Ohne Lücke möglich: ${eur(r.nachhaltigMonat)} zum Leben im Monat${mitInflation ? " in heutiger Kaufkraft" : ""}.</p>
+      <div class="segmente-reihe">${mitInflation ? segmente("Werte in", ["Kaufkraft heute", kaufkraft, "kaufkraft"], ["künftige Euro", !kaufkraft, "kaufkraft"]) : ""}
+        ${segmente("Darstellung", ["Klassen", nachKlassen, "plan-sicht"], ["Bandbreite", !nachKlassen, "plan-sicht"])}</div>
       <svg class="verlauf" data-zeichnung="verlauf" data-sicht="${nachKlassen ? "klassen" : "band"}" role="img" aria-label="${nachKlassen ? "Vermögen über die Jahre, je Assetklasse eine Linie; die Werte stehen in der Ablesung darunter" : "Vermögen über die Jahre mit Bandbreite"}"></svg>
       ${nachKlassen ? `${htmlAblesung(r, zeile, real)}<p class="klein">Ziehen mit dem Finger oder der Regler wählt das Jahr.</p>` : `<p class="legende" data-erfolg="legende">${htmlLegende(r, zufall, true)}</p>`}</section>
     ${ereignisse ? `<section class="feld"><header><h2>Ereignisse</h2></header><ol class="zeitleiste">${ereignisse}</ol>${mitInflation ? `<p class="klein">Beträge in Euro zum jeweiligen Zeitpunkt.</p>` : ""}</section>` : ""}
