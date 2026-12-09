@@ -63,3 +63,27 @@ test("Vertrag: fehlende Angaben", () => {
   assert.deepEqual(vertragsRenditen({ heute: "2026-12-07", rueckkauf: 5000, ablauf: "2030-12" }).kuenftig.faelle, []);        // keine Auszahlung eingetragen
   assert.deepEqual(vertragsRenditen({ heute: "2026-12-07", rueckkauf: 5000, ablauf: "2030-12", rente: 100 }).kuenftig.faelle, []); // Rente ohne Ende der Rechnung
 });
+
+test("Vertrag mit Dynamik: frühere Beiträge zurückgerechnet, künftige steigen", () => {
+  // Beginn 03/2010, heute 12/2026, 4 % Dynamik: bis heute 16 Erhöhungen (03/2011 … 03/2026); heutiger Beitrag 200 €
+  const basis = { heute: "2026-12-07", beginn: "2010-03", rueckkauf: 30000, beitrag: 200, ablauf: "2030-03", kapital: 45000, dynamik: 4 };
+  const e = vertragsRenditen(basis), f = 1.04;
+  assert.equal(e.dynamik, 4); nah(e.bisher.startBeitrag, 200 / f ** 16, 1e-9);
+  // eingezahlt: 12 Monate je Stufe für 16 Stufen (03/2010 … 02/2026), dann 9 Monate zum heutigen Beitrag (03/2026 … 11/2026)
+  let summe = 0; for (let k = 0; k < 16; k++) summe += 12 * 200 / f ** (16 - k); summe += 9 * 200;
+  nah(e.bisher.eingezahlt, summe, 1e-6);
+  // künftig: 12/2026 … 02/2027 je 200 €, dann je 12 Monate mit 208, 216,32 und 224,97 € (bis 02/2030)
+  nah(e.kuenftig.beitraege, 3 * 200 + 12 * 200 * f + 12 * 200 * f ** 2 + 12 * 200 * f ** 3, 1e-6);
+  // mit Dynamik wurde früher weniger gezahlt: die bisherige Rendite liegt höher als bei gleichbleibendem Beitrag
+  const ohne = vertragsRenditen({ ...basis, dynamik: 0 });
+  assert.ok(e.bisher.rendite > ohne.bisher.rendite && e.bisher.eingezahlt < ohne.bisher.eingezahlt && e.kuenftig.beitraege > ohne.kuenftig.beitraege);
+  assert.equal(ohne.dynamik, 0); assert.equal(ohne.bisher.startBeitrag, 200);
+  // ausgesetzte Jahre: 2015 und 2020 ohne Erhöhung, also 14 statt 16
+  const aus = vertragsRenditen({ ...basis, ausgesetzt: [2015, 2020] });
+  nah(aus.bisher.startBeitrag, 200 / f ** 14, 1e-9); assert.ok(aus.bisher.eingezahlt > e.bisher.eingezahlt);
+  // Rückkaufswert mit älterem Stand: die Beiträge zwischen Stand und heute sind die damaligen
+  const alt = vertragsRenditen({ ...basis, stand: "2024-03" });
+  nah(alt.kuenftig.beitraege - e.kuenftig.beitraege, 12 * 200 / f ** 2 + 12 * 200 / f + 9 * 200, 1e-6);
+  // ohne Vertragsbeginn lässt sich die Dynamik nicht rechnen
+  assert.equal(vertragsRenditen({ ...basis, beginn: "" }).dynamik, 0);
+});

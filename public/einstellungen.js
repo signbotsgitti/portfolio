@@ -288,6 +288,8 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
       ${mitPerson ? zeile(zelle(2, "Art", artFeld), zelle(2, "Zuordnung", wahl(`${p}${T}person`, w.person ?? "", personWahl(f), "Zuordnung der Versicherung"))) : zeile(zelle(4, "Art", artFeld)) + verdeckt(`${p}${T}person`, w.person ?? "")}
       ${zeile(zelle(2, "Beitrag € im Monat", zahlfeld(`${p}${T}beitrag`, w.beitrag, "Beitrag in € im Monat")), datum("Beitrag endet", `${p}${T}beitragBis`, w.beitragBis, "Ende des Beitrags"))}
       <div data-auszahlung-teil${art === "beitrag" ? " hidden" : ""}>
+        ${zeile(zelle(2, "Dynamik % im Jahr", zahlfeld(`${p}${T}dynamik`, w.dynamik, "Dynamik des Beitrags in Prozent im Jahr", "0")), zelle(2, "Ausgesetzt, Jahre", eingabe(`${p}${T}ausgesetzt`, w.ausgesetzt, { ph: "z. B. 2015, 2020", name: "Jahre, in denen die Erhöhung ausgesetzt war" })))}
+        ${hin("Mit Dynamik ist der Beitrag oben der heutige. Er steigt jedes Jahr im Monat des Vertragsbeginns, auch im Plan.")}
         ${hin("Bietet der Vertrag beides, hier zwischen „wird ausgezahlt“ und „wird verrentet“ umschalten. Die Eingaben zur anderen Wahl bleiben erhalten.")}
         <h3 data-ablauf-titel>${art === "rente" ? "Rente" : "Auszahlung"}</h3>
         ${zeile(datum(art === "rente" ? "Rentenbeginn" : "Im Monat", `${p}${T}verkauf`, w.verkauf, "Auszahlung oder Rentenbeginn", { alter: true, personFeld: `${p}${T}person` }), datum("Vertragsbeginn", `${p}${T}vBeginn`, w.vBeginn, "Vertragsbeginn", { von: jahrHeute - 60, bis: jahrHeute }))}
@@ -436,7 +438,7 @@ function zeigeRendite(ziel, v, vergleich, nurRente = false) {
   const teile = [];
   if (r.bisher) {
     teile.push(zeile_(`Bisher, ${zeigeMonat(r.bisher.von)} bis ${zeigeMonat(r.bisher.bis)}`, pz(r.bisher.rendite), "rk"));
-    teile.push(satz(`${eur(r.bisher.eingezahlt)} eingezahlt, Rückkaufswert ${eur(v.rueckkauf)}.`));
+    teile.push(satz(`${eur(r.bisher.eingezahlt)} eingezahlt${r.dynamik ? `, Beitrag bei Beginn rund ${eur(r.bisher.startBeitrag)}` : ""}, Rückkaufswert ${eur(v.rueckkauf)}.`));
   }
   if (r.kuenftig) {
     const NAME = { kapitalGarantie: "Auszahlung garantiert", kapital: "Auszahlung erwartet", renteGarantie: "Rente garantiert", rente: "Rente erwartet" };
@@ -451,7 +453,7 @@ function zeigeRendite(ziel, v, vergleich, nurRente = false) {
   } else {
     if (vergleich !== null) teile.push(zeile_("Zum Vergleich: Rendite laut Annahmen", pz(vergleich / 100), "rv"));
     const k = v.kosten ?? 0, renten = r.kuenftig?.faelle.some((f) => f.bis);
-    teile.push(satz(`Im Jahr, bei gleichbleibendem Beitrag. ${k > 0 ? `Auszahlung nach ${zeigeProzent(k)} % Kosten und Steuern` : nurRente ? "Vor Steuern" : "Ohne Steuern"}${renten ? `${k > 0 ? ", Renten vor Steuern" : ""}; die Rente läuft bis zum Ende der Rechnung` : ""}.${r.bisher ? "" : " Für die bisherige Rendite fehlen Vertragsbeginn oder Beitrag."}`));
+    teile.push(satz(`Im Jahr, ${r.dynamik ? `mit ${zeigeProzent(r.dynamik)} % Dynamik` : v.dynamik > 0 ? "ohne Dynamik gerechnet (dafür fehlt der Vertragsbeginn)" : "bei gleichbleibendem Beitrag"}. ${k > 0 ? `Auszahlung nach ${zeigeProzent(k)} % Kosten und Steuern` : nurRente ? "Vor Steuern" : "Ohne Steuern"}${renten ? `${k > 0 ? ", Renten vor Steuern" : ""}; die Rente läuft bis zum Ende der Rechnung` : ""}.${r.bisher ? "" : " Für die bisherige Rendite fehlen Vertragsbeginn oder Beitrag."}`));
   }
   ziel.replaceChildren(...teile);
 }
@@ -487,7 +489,7 @@ export function zeigeAbhaengiges(root, gewechselt = null) {
   for (const box of root.querySelectorAll("[data-versicherung]")) {
     const p = box.dataset.versicherung, artV = wert(`${p}${T}art`), rente = artV === "rente", mit = artV === "auszahlung", ganz = box.querySelector("[data-auszahlung-teil]"), teil = box.querySelector("[data-zwischen]"), hinweis = box.querySelector("[data-zwischen-hinweis]");
     if (!mit && !rente && gewechselt === el(`${p}${T}art`)) { // „nur Beitrag“ gewählt: Auszahlung, Rente und Eckdaten des Vertrags entfallen (zwischen Auszahlen und Verrenten bleibt alles stehen)
-      for (const n of ["auszahlung", "garantie", "kosten", "tilgt", "zins", "tilgung", "verkauf", "wert", "vBeginn", "vStand", "rente", "renteGarantie"]) leere(`${p}${T}${n}`);
+      for (const n of ["auszahlung", "garantie", "kosten", "tilgt", "zins", "tilgung", "verkauf", "wert", "vBeginn", "vStand", "rente", "renteGarantie", "dynamik", "ausgesetzt"]) leere(`${p}${T}${n}`);
       for (const x of ganz.querySelectorAll(`[data-f^="${CSS.escape(`${p}${T}ziele${T}`)}"]`)) x.value = "";
     }
     ganz.hidden = !mit && !rente;
@@ -501,14 +503,14 @@ export function zeigeAbhaengiges(root, gewechselt = null) {
       zeigeRendite(box.querySelector("[data-rendite]"), { heute: tagHeute, beginn: leseMonat(wert(`${p}${T}vBeginn`), 1950), stand: leseMonat(wert(`${p}${T}vStand`)), rueckkauf: leseZahl(wert(`${p}${T}wert`)), beitrag: leseZahl(wert(`${p}${T}beitrag`)),
         beitragBis: leseMonat(wert(`${p}${T}beitragBis`)), ablauf: leseMonat(wert(`${p}${T}verkauf`)), rente: leseZahl(wert(`${p}${T}rente`)), renteGarantie: leseZahl(wert(`${p}${T}renteGarantie`)), renteBis: leseMonat(wert("ende")),
         // zum Vergleich auch die Auszahlung, falls sie für die andere Wahl eingetragen ist
-        kapital: leseZahl(wert(`${p}${T}auszahlung`)), kapitalGarantie: leseZahl(wert(`${p}${T}garantie`)), kosten: leseZahl(wert(`${p}${T}kosten`)) }, leseZahl(wert("renditeAllgemein")), true);
+        kapital: leseZahl(wert(`${p}${T}auszahlung`)), kapitalGarantie: leseZahl(wert(`${p}${T}garantie`)), kosten: leseZahl(wert(`${p}${T}kosten`)), dynamik: leseZahl(wert(`${p}${T}dynamik`)), ausgesetzt: wert(`${p}${T}ausgesetzt`).split(/[\s,;]+/).filter((t) => /^\d{4}$/.test(t)).map(Number) }, leseZahl(wert("renditeAllgemein")), true);
       continue;
     }
     const am = leseMonat(wert(`${p}${T}verkauf`)), wahlKredit = el(`${p}${T}tilgt`);
     zeigeRendite(box.querySelector("[data-rendite]"), {
       heute: tagHeute, beginn: leseMonat(wert(`${p}${T}vBeginn`), 1950), stand: leseMonat(wert(`${p}${T}vStand`)), rueckkauf: leseZahl(wert(`${p}${T}wert`)), beitrag: leseZahl(wert(`${p}${T}beitrag`)),
       beitragBis: leseMonat(wert(`${p}${T}beitragBis`)), ablauf: am, kapital: leseZahl(wert(`${p}${T}auszahlung`)), kapitalGarantie: leseZahl(wert(`${p}${T}garantie`)), rente: leseZahl(wert(`${p}${T}rente`)),
-      renteGarantie: leseZahl(wert(`${p}${T}renteGarantie`)), renteBis: leseMonat(wert("ende")), kosten: leseZahl(wert(`${p}${T}kosten`)) }, leseZahl(wert("renditeAllgemein")));
+      renteGarantie: leseZahl(wert(`${p}${T}renteGarantie`)), renteBis: leseMonat(wert("ende")), kosten: leseZahl(wert(`${p}${T}kosten`)), dynamik: leseZahl(wert(`${p}${T}dynamik`)), ausgesetzt: wert(`${p}${T}ausgesetzt`).split(/[\s,;]+/).filter((t) => /^\d{4}$/.test(t)).map(Number) }, leseZahl(wert("renditeAllgemein")));
     // Kredite zur Auswahl: mit Vertragsende und Abstand zur Auszahlung, der zeitlich nächste zuerst
     const gewaehlt = wahlKredit.value, nah = (k) => (k.ende && am ? Math.abs(monatNr(k.ende) - monatNr(am)) : Infinity);
     const abstand = (k) => { if (!k.ende || !am) return ""; const d = monatNr(am) - monatNr(k.ende); return d === 0 ? ", im selben Monat" : `, ${Math.abs(d)} Mon. ${d > 0 ? "vor" : "nach"} der Auszahlung`; };
@@ -593,7 +595,7 @@ export const LEERE_ZEILE = {
   phase: () => ({ ab: "", betrag: "" }),
   einnahme: () => ({ name: "", ab: "", bis: "", betrag: "", steigerung: "", person: "", objekt: "" }),
   ausgabe: () => ({ name: "", betrag: "", bis: "", person: "" }),
-  versicherung: () => ({ id: "", art: "beitrag", person: "", name: "", beitrag: "", beitragBis: "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [], vBeginn: "", vStand: "", garantie: "", rente: "", renteGarantie: "" }), // wie leereVersicherung in lib/plan.js
+  versicherung: () => ({ id: "", art: "beitrag", person: "", name: "", beitrag: "", beitragBis: "", klasse: "Sonstiges", wert: "", verkauf: "", auszahlung: "", tilgt: "", zins: "", tilgung: "", kosten: "", ziele: [], vBeginn: "", vStand: "", garantie: "", rente: "", renteGarantie: "", dynamik: "", ausgesetzt: "" }), // wie leereVersicherung in lib/plan.js
   zufluss: () => ({ name: "", am: "", art: "zufluss", betrag: "", ziele: [], person: "" }),
   abfluss: () => ({ name: "", am: "", art: "abfluss", betrag: "", ziele: [], person: "" }),
   kredit: () => ({ id: kennung("k"), objekt: "", person: "", name: "", heute: "", ende: "", restAmEnde: "", rate: "", amEnde: "", zins: "", tilgung: "", abloesung: "", abloesungAus: "" }),

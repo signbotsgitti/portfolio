@@ -13,6 +13,7 @@
 //   Einnahmen  Mit Beginn und Ende; hängt eine Einnahme an einem Objekt (Miete), endet sie mit dessen Verkauf.
 //   Bedarf     Phasen in heutiger Kaufkraft, dazu feste Ausgaben (wenn sie nicht im Bedarf enthalten sind)
 //              und die Kreditraten. Mit Inflation steigen Bedarf, feste Ausgaben und Einnahmen ohne eigene Steigerung.
+//              Eine feste Ausgabe mit Dynamik (Beitrag eines Vertrags) steigt stattdessen jährlich um ihren Prozentsatz.
 //   Geldfluss  Kein Geld verschwindet: Was das flüssige Vermögen nicht deckt, wird als Fehlbetrag mitgeführt
 //              (Überbrückung, verzinst) und vom nächsten Zufluss zuerst getilgt. Eine „Lücke“ sind die Monate mit
 //              Fehlbetrag. „Aufgebraucht“ ist das Vermögen erst, wenn es nach Schulden und Fehlbetrag bei null ist.
@@ -211,7 +212,9 @@ export function vorbereite(stand, plan) {
     return { name: e.name, betrag: e.betrag, mAb: fehltWert(e.ab) ? -Infinity : rel(e.ab), mBis: weg ? 0 : fehltWert(e.bis) ? Infinity : rel(e.bis), obj: objVon(e.objekt),
       folgt: fehltWert(e.steigerung), wf: fehltWert(e.steigerung) ? mInfl : Math.pow(1 + e.steigerung / 100, 1 / 12) };
   });
-  const fix = (plan.ausgaben ?? []).map((x) => ({ name: x.name, betrag: x.betrag, mBis: verkauftId.has(x.objekt) ? 0 : fehltWert(x.bis) ? Infinity : rel(x.bis), obj: objVon(x.objekt) }));
+  // Dynamik (Beitrag eines Vertrags): steigt jedes Jahr im genannten Kalendermonat um den Prozentsatz, nominal und ohne die Teuerung
+  const fix = (plan.ausgaben ?? []).map((x) => { const d = x.dynamik, mitDyn = d && d.prozent > 0 && Number.isInteger(d.monat) && d.monat >= 1 && d.monat <= 12;
+    return { name: x.name, betrag: x.betrag, mBis: verkauftId.has(x.objekt) ? 0 : fehltWert(x.bis) ? Infinity : rel(x.bis), obj: objVon(x.objekt), dynMon: mitDyn ? d.monat : 0, dynF: mitDyn ? 1 + d.prozent / 100 : 1 }; });
   const phasen = (plan.phasen ?? []).map((p) => ({ m: fehltWert(p.ab) ? -Infinity : rel(p.ab), betrag: p.betrag })).sort((a, b) => a.m - b.m);
   const einmal = [];
   for (const e of plan.einmal ?? []) {
@@ -243,7 +246,7 @@ export function simuliere(B, { konstant = null, aufzeichnen = true, zufall = nul
   const n = B.start.length, O = B.obj, K = B.kred, nO = O.length, nK = K.length, nE = B.ein.length, nP = B.phasen.length, nEm = B.einmal.length;
   const b = B.start.slice(), ow = O.map((o) => o.wert0), weg = O.map(() => false);
   const zust = K.map(() => 0), rest2 = K.map(() => 0); // 0 läuft, 1 Folgekredit, 2 erledigt
-  const einF = B.ein.map(() => 1), gez = [];
+  const einF = B.ein.map(() => 1), fixF = B.fix.map(() => 1), gez = [];
   const sim = {
     jahre: [], verkaeufe: [], ereignisse: [], luecken: [], lueckeAb: null, aufgebrauchtAb: null, kontenLeerAb: null, fehlEnde: 0, fehlMax: 0,
     erste12: { rendite: 0, bedarf: 0, einnahmen: 0, ausPortfolio: 0 }, laufend: [],
@@ -274,16 +277,20 @@ export function simuliere(B, { konstant = null, aufzeichnen = true, zufall = nul
     // Bedarf und feste Ausgaben in heutiger Kaufkraft, mit der Teuerung hochgerechnet
     let phase = konstant;
     if (phase === null) { while (pPtr + 1 < nP && B.phasen[pPtr + 1].m <= monat) pPtr += 1; phase = nP > 0 && B.phasen[pPtr].m <= monat ? B.phasen[pPtr].betrag : 0; }
-    let fest = 0;
-    if (B.dazu) for (let i = 0; i < B.fix.length; i++) { const x = B.fix[i]; if (monat <= x.mBis && (x.obj < 0 || !weg[x.obj])) fest += x.betrag; }
-    const bedarf = (phase + fest) * teuerung + raten;
+    let fest = 0, festNom = 0, festNomBasis = 0; // mit der Teuerung; mit eigener Dynamik (nominal); dasselbe ohne die Erhöhungen
+    if (B.dazu) for (let i = 0; i < B.fix.length; i++) {
+      const x = B.fix[i];
+      if (x.dynMon === mon) fixF[i] *= x.dynF;
+      if (monat <= x.mBis && (x.obj < 0 || !weg[x.obj])) { if (x.dynMon) { festNom += x.betrag * fixF[i]; festNomBasis += x.betrag; } else fest += x.betrag; }
+    }
+    const bedarf = (phase + fest) * teuerung + festNom + raten;
     let inc = 0;
     for (let i = 0; i < nE; i++) { const e = B.ein[i]; einF[i] *= e.folgt ? mInfl : e.wf; if (monat >= e.mAb && monat <= e.mBis && (e.obj < 0 || !weg[e.obj])) inc += e.betrag * einF[i]; }
     if (aufzeichnen && (monat === 1 || mon === 1)) {
       let basis = 0; // Summe der laufenden Einnahmen ohne Steigerung: ändert sich nur, wenn eine beginnt oder endet
       for (let i = 0; i < nE; i++) { const e = B.ein[i]; if (monat >= e.mAb && monat <= e.mBis && (e.obj < 0 || !weg[e.obj])) basis += e.betrag; }
       // der erste Eintrag ist „heute“: Raten und Einnahmen so, wie sie eingetragen sind
-      sim.laufend.push({ monat: iso, jahr, bedarf: phase, fest, raten: monat === 1 ? raten : raten / teuerung, ratenNominal: raten, einnahmen: monat === 1 ? basis : inc / teuerung, einBasis: basis });
+      sim.laufend.push({ monat: iso, jahr, bedarf: phase, fest: fest + (monat === 1 ? festNomBasis : festNom / teuerung), festBasis: fest + festNomBasis, raten: monat === 1 ? raten : raten / teuerung, ratenNominal: raten, einnahmen: monat === 1 ? basis : inc / teuerung, einBasis: basis });
     }
 
     // Erträge: flüssige Töpfe (Gewinne nach Steuern) und Objekte
@@ -445,7 +452,7 @@ export function rechne(stand) {
   const stufen = [];
   let davor = null;
   for (const x of sim.laufend) {
-    const neu = davor === null || Math.abs(davor.bedarf - x.bedarf) > 0.5 || Math.abs(davor.fest - x.fest) > 0.5 || Math.abs(davor.ratenNominal - x.ratenNominal) > 0.5 || Math.abs(davor.einBasis - x.einBasis) > 0.5;
+    const neu = davor === null || Math.abs(davor.bedarf - x.bedarf) > 0.5 || Math.abs(davor.festBasis - x.festBasis) > 0.5 || Math.abs(davor.ratenNominal - x.ratenNominal) > 0.5 || Math.abs(davor.einBasis - x.einBasis) > 0.5;
     if (neu) stufen.push({ monat: x.monat, jahr: x.jahr, bedarf: x.bedarf, fest: x.fest, raten: x.raten, summe: x.bedarf + x.fest + x.raten, einnahmen: x.einnahmen, portfolio: x.bedarf + x.fest + x.raten - x.einnahmen, jetzt: davor === null });
     davor = x;
   }

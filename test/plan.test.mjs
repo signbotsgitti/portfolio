@@ -355,6 +355,39 @@ test("Versicherung mit Wahlrecht: Umschalten zwischen Auszahlen und Verrenten ve
   assert.ok(!nur.plan.einnahmen.some((x) => x.vertrag) && nur.plan.ausgaben.some((a) => a.name === vorher.name && !a.vertrag && !a.objekt));
 });
 
+test("Dynamik: der Beitrag steigt im Plan jährlich im Monat des Vertragsbeginns, die Eckdaten stehen am Vertrag", () => {
+  const plan = musterPlan();
+  const mit = hin(plan, (f) => { Object.assign(f.versicherungen[0], { beitrag: "200", vBeginn: "2005-09", dynamik: "3", ausgesetzt: "2015; 2012" });
+    f.versicherungen.push({ ...leereVersicherung(), art: "rente", name: "Rentenvertrag", beitrag: "150", verkauf: "2034-05", rente: "300", vBeginn: "2008-05", dynamik: "2,5" }); return f; });
+  assert.deepEqual(mit.fehler, []);
+  const w = mit.plan.werte.find((x) => x.art === "auszahlung"), a = mit.plan.ausgaben.find((x) => x.objekt === w.id);
+  assert.equal(w.vertrag.dynamik, 3); assert.deepEqual(w.vertrag.ausgesetzt, [2012, 2015]); assert.deepEqual(a.dynamik, { prozent: 3, monat: 9 });
+  const e = mit.plan.einnahmen.find((x) => x.vertrag), b = mit.plan.ausgaben.find((x) => x.vertrag === e.vertrag.id);
+  assert.equal(e.vertrag.dynamik, 2.5); assert.ok(!("ausgesetzt" in e.vertrag)); assert.deepEqual(b.dynamik, { prozent: 2.5, monat: 5 });
+  const f2 = formAusPlan(mit.plan);
+  assert.deepEqual([f2.versicherungen[0].dynamik, f2.versicherungen[0].ausgesetzt], ["3", "2012, 2015"]); assert.equal(f2.versicherungen.find((x) => x.art === "rente").dynamik, "2,5");
+  assert.ok(gleich(planAusForm(f2, HEUTE, mit.plan).plan, mit.plan));
+  // Rechnung: der Beitrag steigt nominal um 3 % im Jahr statt mit der Teuerung; in heutiger Kaufkraft also um 1,03 / 1,02
+  const mitInfl = (p) => ({ ...p, inflation: 2 }), ohneDyn = hin(mit.plan, (f) => { for (const x of f.versicherungen) { x.dynamik = ""; x.ausgesetzt = ""; } return f; });
+  assert.deepEqual(ohneDyn.fehler, []); assert.ok(!ohneDyn.plan.ausgaben.some((x) => x.dynamik));
+  const r1 = rechne({ ...muster(), plan: mitInfl(mit.plan) }), r0 = rechne({ ...muster(), plan: mitInfl(ohneDyn.plan) });
+  assert.equal(r1.stufen[0].fest, r0.stufen[0].fest);                 // heute: wie eingetragen
+  assert.deepEqual(r1.stufen.map((x) => x.monat), r0.stufen.map((x) => x.monat));   // die Dynamik macht keine zusätzlichen Stufen
+  const s1 = r1.stufen[1], s0 = r0.stufen[1], jahre = (Number(s1.monat.slice(0, 4)) - 2027) + 1;
+  assert.ok(s1.fest > s0.fest && s1.fest - s0.fest < 350 * (1.03 ** (jahre + 1) / 1.02 ** jahre - 1) + 1, `${s1.monat}: ${s1.fest} gegen ${s0.fest}`);
+  // Prüfungen
+  const f = (aendere) => hin(plan, (f) => { aendere(f.versicherungen[0]); return f; }).fehler.join(" | ");
+  assert.match(f((x) => Object.assign(x, { beitrag: "200", dynamik: "3", vBeginn: "" })), /Für die Dynamik fehlt der Vertragsbeginn/);
+  assert.match(f((x) => Object.assign(x, { beitrag: "", beitragBis: "", dynamik: "3", vBeginn: "2005-09" })), /Die Dynamik braucht einen Beitrag/);
+  assert.match(f((x) => Object.assign(x, { beitrag: "200", ausgesetzt: "2015", vBeginn: "2005-09" })), /Ausgesetzte Jahre gibt es nur mit einer Dynamik/);
+  assert.match(f((x) => Object.assign(x, { beitrag: "200", dynamik: "3", ausgesetzt: "15, 2031", vBeginn: "2005-09" })), /ausgesetzte Jahre: vierstellige Jahre bis heute/);
+  assert.match(f((x) => Object.assign(x, { beitrag: "200", dynamik: "30", vBeginn: "2005-09" })), /Dynamik: Zahl von 0 bis 20/);
+  // Einfügen
+  const ein = fuegeVersicherungenEin(formAusPlan(plan), JSON.stringify([{ name: "Vertrag D", art: "auszahlung", beitrag: 250, ablauf: "2036-01", auszahlung: 90000, beginn: "2001-01", dynamik: 3, ausgesetzt: [2010, 2011] }]));
+  const d = ein.form.versicherungen.find((x) => x.name === "Vertrag D"); assert.deepEqual([d.dynamik, d.ausgesetzt], ["3", "2010, 2011"]);
+  assert.deepEqual(planAusForm(ein.form, HEUTE, plan).fehler, []);
+});
+
 test("Verträge aus einem Textblock einfügen", () => {
   const f = formAusPlan(musterPlan()), vorher = f.versicherungen.length, vorhanden = f.versicherungen[0].name;
   const block = JSON.stringify({ portfolio: "versicherungen", eintraege: [

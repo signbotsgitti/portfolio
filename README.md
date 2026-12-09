@@ -9,7 +9,7 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 1.10 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 1.11 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Konten und Depots
@@ -23,6 +23,9 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     und „wird verrentet“ (zwischen beiden lässt sich umschalten, die Eingaben zur anderen Wahl bleiben erhalten; ab dem Rentenbeginn eine Einnahme ohne Steigerung, bis dahin der Beitrag; kein Wert im Vermögen;
     die Rente steht unter „Renten“ mit dem Vermerk „aus Versicherung“ und wird nur am Vertrag geändert). Verträge
     lassen sich als Textblock einfügen („Textblock einfügen“, Aufbau siehe `fuegeVersicherungenEin` in `public/lib/plan.js`).
+  - **Dynamik:** Ein Vertrag kann eine Dynamik in Prozent im Jahr haben (dazu Jahre, in denen sie ausgesetzt war). Der
+    eingetragene Beitrag ist dann der heutige; er steigt im Plan jedes Jahr im Monat des Vertragsbeginns, und die Rendite
+    rechnet die früheren Beiträge daraus zurück.
   - **Ziele:** Feste Ausgaben, Versicherungsbeiträge und Kreditraten sind die fixen Ausgaben; eingetragen wird nur, was
     darüber hinaus zum Leben gebraucht wird (in Stufen). Eine Übersicht zeigt je Zeitpunkt Einnahmen, fixe Ausgaben,
     den Betrag zum Leben und die Entnahme aus dem Vermögen, die sich daraus ergibt.
