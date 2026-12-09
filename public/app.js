@@ -8,7 +8,7 @@ import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, pl
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 

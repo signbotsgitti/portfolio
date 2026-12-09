@@ -172,7 +172,7 @@ export function htmlZielUebersicht(r) {
 export function themaDerKarte(f, pfad) {
   const [was, nr] = String(pfad ?? "").split(T), x = liste(f?.[was])[Number(nr)];
   if (!x || !/^\d+$/.test(nr ?? "")) return null;
-  return { einnahmen: "einkuenfte", renten: "renten", ausgaben: "ausgaben", versicherungen: "versicherungen", werte: "werte", kredite: "werte", einmal: x.art === "abfluss" ? "ausgaben" : "einkuenfte" }[was] ?? null;
+  return { immobilien: "immobilien", einnahmen: "einkuenfte", renten: "renten", ausgaben: "ausgaben", versicherungen: "versicherungen", werte: "werte", kredite: "werte", einmal: x.art === "abfluss" ? "ausgaben" : "einkuenfte" }[was] ?? null;
 }
 
 /** Zuordnung eines Eintrags als Gruppe der Übersicht: "" Haushalt, sonst die Nummer der Person. */
@@ -300,9 +300,21 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
     htmlUebersicht(f, "versicherungen", liste(f.versicherungen).map(versZeile), [], { leerText: "Noch keine Versicherung eingetragen." }), versKarten, dazu("versicherungen", "Versicherung hinzufügen", "versicherung"));
 
   // ---- Immobilien
-  const immobilien = abschnitt("Immobilien", `${liste(f.immobilien).map((w, i) => {
+  // Übersicht: je Immobilie drei Zeilen (Name und Wert, Mieteinnahme im Monat, Darlehen mit Restschuld), darunter die Summen
+  const immoZahlen = liste(f.immobilien).map((w) => ({ name: w.name?.trim() || "ohne Namen", wert: leseZahl(w.wert) ?? 0,
+    miete: liste(w.mieten).filter((m) => laeuft(m.ab, m.bis)).reduce((x, m) => x + (leseZahl(m.betrag) ?? 0), 0),
+    schuld: liste(w.kredite).reduce((x, k) => x + (leseZahl(k.heute) ?? 0), 0), kredite: liste(w.kredite).length }));
+  const immoZeilen = (titel, z, pfeil) => `<span class="ui-name">${esc(titel)}</span><span class="ug-summe">${eur(z.wert)}</span>${pfeil ? `<span class="uz-pfeil" aria-hidden="true">›</span>` : "<span></span>"}
+    <span class="ui-neben">${z.mieten ?? "Mieteinnahme"}</span><span class="ui-zahl">${eur(z.miete)}<span class="je"> pro Monat</span></span><span></span>
+    <span class="ui-neben">${z.kredite > 1 ? `${z.kredite} Darlehen` : "Darlehen"}</span><span class="ui-zahl">${eur(z.schuld)}</span><span></span>`;
+  const immoGesamt = immoZahlen.reduce((g, z) => ({ wert: g.wert + z.wert, miete: g.miete + z.miete, schuld: g.schuld + z.schuld, kredite: 1, mieten: "Mieteinnahmen" }), { wert: 0, miete: 0, schuld: 0, kredite: 1, mieten: "Mieteinnahmen" });
+  const immoUebersicht = immoZahlen.length
+    ? `<div class="karte uebersicht">${immoZahlen.map((z, i) => `<button type="button" class="ui" data-akt="karte-auf" data-karte="immobilien${T}${i}">${immoZeilen(z.name, z, true)}</button>`).join("")}
+        <div class="ui us">${immoZeilen("Summe", immoGesamt, false)}</div></div>`
+    : hin("Noch keine Immobilie eingetragen.");
+  const immobilien = mitUebersicht("immobilien", immoUebersicht, `${liste(f.immobilien).map((w, i) => {
     const p = `immobilien${T}${i}`;
-    return `<div class="karte">${verdeckt(`${p}${T}id`, w.id)}${kkopf("Immobilie", "immobilien", i, "Immobilie")}
+    return `<div class="karte"${kk(p)}>${verdeckt(`${p}${T}id`, w.id)}${kkopf("Immobilie", "immobilien", i, "Immobilie")}
       ${zeile(zelle(2, "Name", eingabe(`${p}${T}name`, w.name, { ph: "z. B. Wohnung Musterstraße", name: "Name der Immobilie" })), zelle(2, "Wert heute €", zahlfeld(`${p}${T}wert`, w.wert, "Wert heute in €")))}
       <h3>Vermietung</h3>${liste(w.mieten).length ? hin("Anstieg in % im Jahr; leer heißt wie die Inflation.") : ""}
       ${liste(w.mieten).map((m, k) => htmlEinnahme(`${p}${T}mieten`, m, k, f, "miete")).join("")}
@@ -313,7 +325,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
       <h3>Verkauf, falls geplant</h3>
       ${zeile(datum("Im Monat", `${p}${T}verkauf`, w.verkauf, "Verkauf", { alter: true }), zelle(2, "Kosten und Steuern %", zahlfeld(`${p}${T}kosten`, w.kosten, "Kosten und Steuern beim Verkauf in Prozent", "0")))}
       ${htmlZiele(p, w, "Der Erlös nach Tilgung fließt in")}</div>`;
-  }).join("")}${dazu("immobilien", "Immobilie hinzufügen", "immobilie")}`);
+  }).join("")}`, dazu("immobilien", "Immobilie hinzufügen", "immobilie"));
 
   // ---- Konten und Depots
   const titel = new Map();
@@ -373,7 +385,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
     ${teil("einkuenfte", "Einkünfte", offenThema === "einkuenfte" ? "" : "Netto im Monat, ohne Renten. Mieten stehen bei ihrer Immobilie. Antippen zeigt die Einträge.", einkuenfte)}
     ${teil("ausgaben", "Ausgaben", offenThema === "ausgaben" ? "" : "Im Monat, ohne Kreditraten und Versicherungsbeiträge. Antippen zeigt die Einträge.", ausgaben)}
     ${teil("versicherungen", "Versicherungen", offenThema === "versicherungen" ? "" : "Beiträge im Monat, und was eine Versicherung später auszahlt. Antippen zeigt die Einträge.", versicherungen)}
-    ${teil("immobilien", "Immobilien", "Je Immobilie Wert, Mieten, Kredite und Verkauf. Beim Verkauf endet die Miete, die Kredite werden aus dem Erlös getilgt.", immobilien)}
+    ${teil("immobilien", "Immobilien", offenThema === "immobilien" ? "Beim Verkauf endet die Miete, die Kredite werden aus dem Erlös getilgt." : "Wert, Mieteinnahme und Darlehen je Immobilie. Antippen öffnet die Eingabe.", immobilien)}
     ${teil("renten", "Renten", offenThema === "renten" ? "" : "Netto im Monat, auch was erst später beginnt. Antippen zeigt die Einträge.", renten)}
     ${teil("konten", "Konten und Depots", "", konten)}
     ${teil("werte", "Sonstige Werte", offenThema === "werte" ? "" : "Werte außerhalb von Konten, Depots und Immobilien, und Kredite ohne Immobilie. Antippen zeigt die Einträge.", werte)}
