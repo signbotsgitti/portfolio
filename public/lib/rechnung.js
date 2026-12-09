@@ -178,6 +178,12 @@ export function vorbereite(stand, plan) {
       kosten: (w.kosten ?? 0) / 100, kostenProzent: w.kosten ?? 0, ziele: anteile(w), zieleRoh: verkaufsZiele(w), fest: o.fest, tilgt: w.tilgt ?? null, zwischen: w.zwischen ?? null });
   });
   const verkauftId = new Set(objektDaten.filter((o) => o.m !== null && o.m < 1 && o.w.id !== undefined && o.w.id !== null).map((o) => o.w.id));
+  // Monat, bis zu dem ein Objekt noch da ist (wie in der Hochrechnung: im Monat des Verkaufs zählt es noch); für den Plan der Monate bis heute
+  const wegMonat = (id) => {
+    if (id === undefined || id === null) return Infinity;
+    if (verkauftId.has(id)) return objektDaten.find((o) => o.w.id === id).m;
+    return objNr.has(id) ? obj[objNr.get(id)].m : Infinity;
+  };
   const objVon = (id) => (id !== undefined && id !== null && objNr.has(id) ? objNr.get(id) : -1);
 
   // Kredite
@@ -198,7 +204,7 @@ export function vorbereite(stand, plan) {
       else if (folge === null) { folge = { rate: rest * zinsFehl / 12, zinsM: zinsFehl / 12, monate: Infinity, ersatz: true }; bed = { zins: zinsFehl * 100, tilgung: 0 }; }
     }
     const ablM = rel(k.anschluss?.abloesung);
-    return { id: k.id ?? null, name: k.name, h0, mEnde, ende: k.ende, rest, rate: k.rate ?? 0, obj: objVon(k.objekt), vonWert,
+    return { id: k.id ?? null, name: k.name, h0, mEnde, eRoh: e, mAblRoh: ablM ?? Infinity, ende: k.ende, rest, rate: k.rate ?? 0, obj: objVon(k.objekt), vonWert,
       quelle: quellKlassen().includes(k.tilgungAus) ? namen.indexOf(k.tilgungAus) : -1, quelleName: k.tilgungAus ?? null,
       folge, zins: bed?.zins ?? 0, tilgung: bed?.tilgung ?? 0,
       mAbl: wartet || ablM === null ? Infinity : Math.max(mEnde + 1, ablM),
@@ -210,11 +216,12 @@ export function vorbereite(stand, plan) {
   const ein = (plan.einnahmen ?? []).map((e) => {
     const weg = verkauftId.has(e.objekt); // hing an einem Objekt, das schon verkauft ist
     return { name: e.name, betrag: e.betrag, mAb: fehltWert(e.ab) ? -Infinity : rel(e.ab), mBis: weg ? 0 : fehltWert(e.bis) ? Infinity : rel(e.bis), obj: objVon(e.objekt),
+      mBisRoh: fehltWert(e.bis) ? Infinity : rel(e.bis), mWeg: wegMonat(e.objekt),
       folgt: fehltWert(e.steigerung), wf: fehltWert(e.steigerung) ? mInfl : Math.pow(1 + e.steigerung / 100, 1 / 12) };
   });
   // Dynamik (Beitrag eines Vertrags): steigt jedes Jahr im genannten Kalendermonat um den Prozentsatz, nominal und ohne die Teuerung
   const fix = (plan.ausgaben ?? []).map((x) => { const d = x.dynamik, mitDyn = d && d.prozent > 0 && Number.isInteger(d.monat) && d.monat >= 1 && d.monat <= 12;
-    return { name: x.name, betrag: x.betrag, mBis: verkauftId.has(x.objekt) ? 0 : fehltWert(x.bis) ? Infinity : rel(x.bis), obj: objVon(x.objekt), dynMon: mitDyn ? d.monat : 0, dynF: mitDyn ? 1 + d.prozent / 100 : 1 }; });
+    return { name: x.name, betrag: x.betrag, mBis: verkauftId.has(x.objekt) ? 0 : fehltWert(x.bis) ? Infinity : rel(x.bis), obj: objVon(x.objekt), mBisRoh: fehltWert(x.bis) ? Infinity : rel(x.bis), mWeg: wegMonat(x.objekt), dynMon: mitDyn ? d.monat : 0, dynF: mitDyn ? 1 + d.prozent / 100 : 1 }; });
   const phasen = (plan.phasen ?? []).map((p) => ({ m: fehltWert(p.ab) ? -Infinity : rel(p.ab), betrag: p.betrag })).sort((a, b) => a.m - b.m);
   const einmal = [];
   for (const e of plan.einmal ?? []) {
@@ -242,6 +249,26 @@ export function vorbereite(stand, plan) {
  * Optionen: konstant (fester Bedarf statt der Phasen), aufzeichnen (Zeilen und Ereignisse), zufall() (liefert je
  *   Kalenderjahr { mf, omf, mInfl }), bahn(zeile, vermögenNachSchulden, preis), nurLuecke (endet bei der ersten Lücke).
  */
+/**
+ * Plan der Entnahme aus dem Portfolio in einem Monat bis heute (m ≤ 0, gezählt ab heute), mit den Beträgen wie
+ * eingetragen: Bedarf der Phase, feste Ausgaben bis zu ihrem Ende, Raten bis zum Vertragsende (danach die
+ * Anschlussfinanzierung), abzüglich der laufenden Einnahmen. Dieselben Regeln wie in der Hochrechnung, nur ohne sie.
+ */
+export function planVorher(B, m) {
+  let phase = 0;
+  for (const p of B.phasen) if (p.m <= m) phase = p.betrag;
+  let fest = 0;
+  if (B.dazu) for (const x of B.fix) if (m <= x.mBisRoh && m <= x.mWeg) fest += x.betrag;
+  let raten = 0;
+  for (const k of B.kred) { // wie in der Hochrechnung: ein Kredit an einem schon verkauften Objekt läuft weiter, bis er aus dem Plan genommen wird
+    if (m < k.eRoh) raten += k.rate;
+    else if (m > k.eRoh && k.rest > 0 && k.folge !== null && m < k.mAblRoh) raten += k.folge.rate;
+  }
+  let ein = 0;
+  for (const e of B.ein) if (m >= e.mAb && m <= e.mBisRoh && m <= e.mWeg) ein += e.betrag;
+  return Math.max(0, phase + fest + raten - ein);
+}
+
 export function simuliere(B, { konstant = null, aufzeichnen = true, zufall = null, bahn = null, nurLuecke = false } = {}) {
   const n = B.start.length, O = B.obj, K = B.kred, nO = O.length, nK = K.length, nE = B.ein.length, nP = B.phasen.length, nEm = B.einmal.length;
   const b = B.start.slice(), ow = O.map((o) => o.wert0), weg = O.map(() => false);
@@ -249,7 +276,7 @@ export function simuliere(B, { konstant = null, aufzeichnen = true, zufall = nul
   const einF = B.ein.map(() => 1), fixF = B.fix.map(() => 1), gez = [];
   const sim = {
     jahre: [], verkaeufe: [], ereignisse: [], luecken: [], lueckeAb: null, aufgebrauchtAb: null, kontenLeerAb: null, fehlEnde: 0, fehlMax: 0,
-    erste12: { rendite: 0, bedarf: 0, einnahmen: 0, ausPortfolio: 0 }, laufend: [],
+    erste12: { rendite: 0, bedarf: 0, einnahmen: 0, ausPortfolio: 0 }, laufend: [], planJahr: [],
   };
   let mf = B.mf, omf = B.omf, mInfl = B.mInfl, teuerung = 1, fehl = 0, jahr = B.jahr0, mon = B.mon0, cur = null, nZeile = 0, zeileNr = 0, pPtr = 0, ePtr = 0, offen = null;
   const saldo = (k, m) => K[k].h0 + (K[k].rest - K[k].h0) * Math.min(1, m / K[k].mEnde);
@@ -286,6 +313,11 @@ export function simuliere(B, { konstant = null, aufzeichnen = true, zufall = nul
     const bedarf = (phase + fest) * teuerung + festNom + raten;
     let inc = 0;
     for (let i = 0; i < nE; i++) { const e = B.ein[i]; einF[i] *= e.folgt ? mInfl : e.wf; if (monat >= e.mAb && monat <= e.mBis && (e.obj < 0 || !weg[e.obj])) inc += e.betrag * einF[i]; }
+    if (aufzeichnen && jahr === B.jahr0) { // Plan der übrigen Monate des laufenden Jahres, Beträge wie eingetragen (wie die erste Stufe)
+      let basis = 0;
+      for (let i = 0; i < nE; i++) { const e = B.ein[i]; if (monat >= e.mAb && monat <= e.mBis && (e.obj < 0 || !weg[e.obj])) basis += e.betrag; }
+      sim.planJahr[mon - 1] = Math.max(0, phase + fest + festNomBasis + raten - basis);
+    }
     if (aufzeichnen && (monat === 1 || mon === 1)) {
       let basis = 0; // Summe der laufenden Einnahmen ohne Steigerung: ändert sich nur, wenn eine beginnt oder endet
       for (let i = 0; i < nE; i++) { const e = B.ein[i]; if (monat >= e.mAb && monat <= e.mBis && (e.obj < 0 || !weg[e.obj])) basis += e.betrag; }
@@ -457,13 +489,15 @@ export function rechne(stand) {
     davor = x;
   }
   const jetzt = stufen[0] ?? { bedarf: 0, fest: 0, raten: 0, summe: 0, einnahmen: 0 };
+  // Plan je Monat des laufenden Kalenderjahres: bis heute nach den Eingaben, danach aus der Hochrechnung
+  const planJahr = { jahr: B.jahr0, monate: Array.from({ length: 12 }, (_, i) => { const m = i + 1 - B.mon0; return m <= 0 ? planVorher(B, m) : sim.planJahr[i] ?? planVorher(B, m); }) };
   const iso = (m) => (m === null ? null : monatIso(B.h + m));
   const schuldenHeute = sum(B.kred, (k) => k.h0);
   return {
     plan, heute, jahrHeute, geburtsjahr, alter: geburt === null || monatNr(geburt) === null ? null : Math.floor((monatNr(heute) - monatNr(geburt)) / 12), ende: plan.ende, endeJahr: jahrVon(plan.ende ?? heute),
     schuldenHeute, nettoVermoegen: gesamt - schuldenHeute, inflation: plan.inflation ?? 0, ereignisse: sim.ereignisse,
     gesamt, depots, konten, weitere, klassen, renditeGewichtet,
-    bedarfMonat: jetzt.summe, einnahmenMonat: jetzt.einnahmen, planPortfolioMonat: Math.max(0, jetzt.summe - jetzt.einnahmen), stufen,
+    bedarfMonat: jetzt.summe, einnahmenMonat: jetzt.einnahmen, planPortfolioMonat: Math.max(0, jetzt.summe - jetzt.einnahmen), stufen, planJahr,
     festModus: B.dazu ? "dazu" : "enthalten", festAnzahl: B.fix.length,
     istPortfolioMonat, istRechnung: brutto ? "brutto" : "netto", istSeit, istMonate, abfluss, zufluss, netto, korrektur: korr, monate,
     einstand, wertMitEinstand,

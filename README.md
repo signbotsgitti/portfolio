@@ -12,7 +12,7 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 2.0 (neues Layout, Name und Icon) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 2.1 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Banken (Konten und Depots)
@@ -49,7 +49,11 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     zu Zeitpunkten im eigenen Plan, keine Anlageberatung). „Übernehmen“ trägt eine Variante in die Einstellungen ein.
   - **Erfolgsquote:** 2.000 Verläufe mit zufällig schwankenden Jahresrenditen je Assetklasse und schwankender Inflation,
     mit festen Würfeln (gleiche Eingaben, gleiches Ergebnis). Drei Ausgänge: ohne Lücke, mit zeitweiser Lücke,
-    aufgebraucht. Dazu das Band vom 10. bis 90. Perzentil und eine Was-wäre-wenn-Tabelle. Alles rechnet ein Web Worker.
+    aufgebraucht. Dazu das Band vom 10. bis 90. Perzentil und eine Was-wäre-wenn-Tabelle, die je Fall dieselben drei
+    Ausgänge zeigt. Alles rechnet ein Web Worker.
+  - **Entnahmen im Jahr:** Die Entnahmen des Kalenderjahres laufen als Kurve gegen den Plan. Der Plan kommt je Monat
+    aus der Rechnung (für die Monate bis heute nach den Eingaben: Phase, feste Ausgaben, Raten, Einnahmen; danach aus
+    der Hochrechnung), ändert sich also mit, wenn im Jahr eine Phase, eine Rente oder ein Kredit beginnt oder endet.
   - **Plan über die Zeit:** Werte und Restschulden tragen ihren Stichtag und werden bis heute fortgeschrieben. Was im
     Plan vorbei ist, zählt nicht mehr (und wird gemeldet). Beim Speichern hält die App fest, was der Plan vorhersagt;
     „Plan gegen Ist“ vergleicht später das Vermögen mit dem Startplan.

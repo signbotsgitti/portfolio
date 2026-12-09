@@ -379,6 +379,7 @@ button { font: inherit; color: inherit; }
 .faelle .bahn { grid-column: 1; margin-top: 8px; }
 .faelle .quote { grid-column: 2; grid-row: 1 / span 2; align-self: end; text-align: right; font: 400 1.25rem/1 var(--serif); white-space: nowrap; }
 .faelle li.plan .name > span:first-child { color: var(--messing); }
+.faelle .aufteilung { grid-column: 1 / -1; margin: 7px 0 0; gap: 4px 12px; }
 
 /* Bedarf und Einnahmen je Zeitpunkt */
 .stufen { list-style: none; margin: 10px 0 0; padding: 0; }

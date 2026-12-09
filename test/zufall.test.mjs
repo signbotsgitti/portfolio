@@ -62,6 +62,14 @@ test("Was wäre, wenn: der Plan und fünf Fälle, in Schritten dasselbe", async 
   assert.equal(erfolg.laeufe, LAEUFE); assert.deepEqual(tabelle.map((t) => t.id), ["plan", "bedarf+", "bedarf-", "rendite-", "rendite+", "inflation+"]);
   const r = rechne(st);
   assert.deepEqual([tabelle[0].lueckeAb, tabelle[0].aufgebrauchtAb, Math.round(tabelle[0].nachhaltig), tabelle[0].quote, tabelle[0].ohneLuecke], [r.lueckeAb, r.aufgebrauchtAb, Math.round(r.nachhaltigMonat), erfolg.quote, erfolg.ohneLuecke]);
+  // je Fall die Aufteilung der Verläufe: ohne Lücke + mit zeitweiser Lücke + aufgebraucht = 1, Erfolgsquote = ohne + mit
+  assert.deepEqual([tabelle[0].mitLuecke, tabelle[0].aufgebraucht], [erfolg.mitLuecke, erfolg.aufgebraucht]);
+  for (const t of tabelle) {
+    assert.ok(Math.abs(t.ohneLuecke + t.mitLuecke + t.aufgebraucht - 1) < 1e-12, `${t.id}: Teile ergeben zusammen 1`);
+    assert.ok(Math.abs(t.quote - t.ohneLuecke - t.mitLuecke) < 1e-12, `${t.id}: Erfolgsquote = ohne + mit Lücke`);
+    assert.ok([t.ohneLuecke, t.mitLuecke, t.aufgebraucht].every((x) => x >= 0 && x <= 1), `${t.id}: Anteile zwischen 0 und 1`);
+  }
+  assert.ok(tabelle[1].aufgebraucht >= tabelle[0].aufgebraucht && tabelle[0].aufgebraucht >= tabelle[2].aufgebraucht, "mehr Bedarf, öfter aufgebraucht");
   assert.ok(tabelle[1].quote <= tabelle[0].quote && tabelle[0].quote <= tabelle[2].quote, "mehr Bedarf, weniger Erfolg");
   assert.ok(tabelle[3].quote <= tabelle[0].quote && tabelle[0].quote <= tabelle[4].quote, "weniger Rendite, weniger Erfolg");
   assert.deepEqual(wasWaereWenn(st), tabelle);

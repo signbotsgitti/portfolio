@@ -96,10 +96,15 @@ function htmlErfolgPlan(stand, z) {
 function htmlErfolgTabelle(stand, z) {
   if (z?.fehler) return `<p class="satz">${OHNE}</p>`;
   if (!z?.tabelle) return `<p class="satz wartet">Die Fälle werden gerechnet …</p>`;
-  return `<ul class="faelle">${z.tabelle.map((t) => {
+  // je Fall die Erfolgsquote und darunter die Aufteilung der Verläufe (kurze Wörter, damit es bis 320 px in die Zeile passt)
+  const KURZWORT = { gut: "ohne Lücke", achtung: "mit Lücke", schlecht: "aufgebraucht" };
+  return `<p class="klein oben">Je Fall die Erfolgsquote, darunter die Aufteilung der Verläufe. Mit Lücke heißt: Das Vermögen reicht, aber zeitweise fehlen flüssige Mittel.</p>
+    <ul class="faelle">${z.tabelle.map((t) => {
     const luecke = t.aufgebrauchtAb ? `aufgebraucht ${monatJahr(t.aufgebrauchtAb)}` : t.lueckeAb ? `Lücke ab ${monatJahr(t.lueckeAb)}` : "keine Lücke";
+    const geteilt = t.mitLuecke !== undefined && t.mitLuecke !== null, teile = AUSGANG(t);
     return `<li class="${t.id === "plan" ? "plan" : ""}"><span class="name"><span>${esc(t.name)}</span><span class="unter">${luecke}, ohne Lücke möglich ${eur(t.nachhaltig)}</span></span>
-      ${balken1(t.id === "plan" ? "gold" : "neutral", t.quote)}<span class="quote">${qt(t.quote)}</span></li>`;
+      ${geteilt ? bahn(teile.map(([k, q]) => ({ klasse: k, anteil: q }))) : balken1(t.id === "plan" ? "gold" : "neutral", t.quote)}<span class="quote">${qt(t.quote)}</span>
+      ${geteilt ? `<p class="legende aufteilung">${teile.map(([k, q]) => `<span class="eintrag"><span class="farbe ${k}"></span>${qt(q)} ${KURZWORT[k]}</span>`).join("")}</p>` : ""}</li>`;
   }).join("")}</ul>`;
 }
 function htmlLegende(r, z, mitKlassen = false) {
@@ -560,9 +565,13 @@ function zeichneJahr(svg, stand, W) {
   h += `<line class="grund" x1="${l}" y1="${f1(Y(0))}" x2="${x1}" y2="${f1(Y(0))}"/>`;
   const ersterTag = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334].map((d, i) => d + (i >= 2 && j.tageJahr === 366 ? 1 : 0));
   "JFMAMJJASOND".split("").forEach((b, i) => { const a = ersterTag[i], e = i < 11 ? ersterTag[i + 1] : j.tageJahr; h += `<text class="monat" x="${f1(X((a + e) / 2))}" y="${H - 4}">${b}</text>`; });
-  const planBis = (t) => j.planMonat * 12 / j.tageJahr * Math.max(0, t - j.startTag + 1);
-  h += `<line class="plan" x1="${f1(X(j.startTag))}" y1="${f1(Y(0))}" x2="${f1(X(j.heuteTag))}" y2="${f1(Y(planBis(j.heuteTag)))}"/>`;
-  h += `<line class="plan spaeter" x1="${f1(X(j.heuteTag))}" y1="${f1(Y(planBis(j.heuteTag)))}" x2="${f1(X(j.tageJahr - 1))}" y2="${f1(Y(j.jahresplan))}"/>`;
+  // Plan: bis heute durchgezogen, danach gestrichelt; ein Knick an jedem Monatsersten, an dem sich der Plan ändert
+  const knicke = (a, b) => ersterTag.filter((t, i) => i > 0 && t > a && t < b && Math.abs(j.planMonate[i] - j.planMonate[i - 1]) > 0.5);
+  const linie = (klasse, punkte) => (punkte.length === 2
+    ? `<line class="${klasse}" x1="${f1(X(punkte[0][0]))}" y1="${f1(Y(punkte[0][1]))}" x2="${f1(X(punkte[1][0]))}" y2="${f1(Y(punkte[1][1]))}"/>`
+    : `<path class="${klasse}" d="${punkte.map(([t, v], i) => `${i ? "L" : "M"}${f1(X(t))} ${f1(Y(v))}`).join(" ")}"/>`);
+  h += linie("plan", [[j.startTag, 0], ...knicke(j.startTag, j.heuteTag).map((t) => [t, j.planKurve[t]]), [j.heuteTag, j.soll]]);
+  h += linie("plan spaeter", [[j.heuteTag, j.soll], ...knicke(j.heuteTag, j.tageJahr - 1).map((t) => [t, j.planKurve[t]]), [j.tageJahr - 1, j.jahresplan]]);
   let d = `M${f1(X(j.startTag))} ${f1(Y(0))}`;
   for (let t = j.startTag; t <= j.heuteTag; t++) d += ` L${f1(X(t))} ${f1(Y(j.kurve[t]))}`;
   h += `<path class="ist" d="${d}"/>`;

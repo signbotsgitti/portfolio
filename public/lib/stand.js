@@ -93,65 +93,27 @@ export const EREIGNIS_WORT = {
 };
 
 /**
- * Abteilung „Überblick“.
- * Ampel wie im Surface-Programm: Ist ≤ Plan = im Plan, bis 15 % darüber = leicht über Plan, sonst über Plan.
+ * Abteilung „Überblick“: Vermögen, Darlehen, das Alter der Bankdaten und die Kennzahlen der Entnahme im Monat (für den
+ * Satz unter der Jahreskarte). Das Urteil über die Entnahmen kommt aus entnahmenJahr, die Reichweite direkt aus der Rechnung.
  */
 export function ueberblick(stand, heuteIso) {
   const e = ergebnis(stand);
-  const gesamt = e.gesamt;
-  const teile = [
-    { id: "depots", name: "Depots", wert: e.depots },
-    { id: "konten", name: "Konten", wert: e.konten },
-    { id: "weitere", name: "Weitere Werte", wert: e.weitere },
-  ].filter((t) => Math.abs(t.wert) >= 0.5).map((t) => ({ ...t, anteil: gesamt > 0 ? t.wert / gesamt : 0 }));
-
-  const ist = e.istPortfolioMonat, plan = e.planPortfolioMonat;
-  let status = "offen", abweichung = null;
-  if (ist !== null && ist !== undefined) {
-    const ratio = plan > 0 ? ist / plan : (ist > 0 ? 9 : 0);
-    status = ratio <= 1.0 ? "im_plan" : ratio <= 1.15 ? "leicht_ueber" : "ueber";
-    abweichung = plan > 0 ? ratio - 1 : null;
-  }
   const entnahmen = {
-    status, ist: ist ?? null, plan, abweichung, seit: e.istSeit ?? null, rechnung: e.istRechnung,
-    bedarf: e.bedarfMonat, einnahmen: e.einnahmenMonat,
-    korrekturBis: e.korrektur?.bis ?? null,
+    ist: e.istPortfolioMonat ?? null, plan: e.planPortfolioMonat, seit: e.istSeit ?? null, rechnung: e.istRechnung,
+    bedarf: e.bedarfMonat, einnahmen: e.einnahmenMonat, korrekturBis: e.korrektur?.bis ?? null,
   };
-
-  // Reichweite: Maßkette von heute bis zum Ende der Rechnung, in Jahren
-  const von = e.jahrHeute, bis = e.endeJahr;
-  const marken = [];
-  for (const v of e.verkaeufe ?? []) marken.push({ jahr: v.jahr, monat: v.monat, art: "verkauf", text: `${v.art === "auszahlung" ? "Auszahlung" : "Verkauf"} ${v.name}` });
-  // Tilgungen und einmalige Zahlungen: bis zu zwei einzeln, sonst nur als Strich in der Kette und in einem Satz zusammengefasst
-  const er = e.ereignisse ?? [];
-  let sammel = null;
-  for (const x of er) marken.push({ jahr: x.jahr, monat: x.monat, art: "ereignis", text: er.length <= 2 ? `${EREIGNIS_WORT[x.art][0]} ${x.name}: ${eur(x.betrag)}` : null });
-  if (er.length > 2) {
-    const teile = Object.keys(EREIGNIS_WORT).map((a) => [er.filter((x) => x.art === a).length, a]).filter(([n]) => n > 0).map(([n, a]) => `${n} ${EREIGNIS_WORT[a][n === 1 ? 0 : 1]}`);
-    const a0 = Math.min(...er.map((x) => x.jahr)), a1 = Math.max(...er.map((x) => x.jahr));
-    sammel = `${teile.length > 1 ? `${teile.slice(0, -1).join(", ")} und ${teile[teile.length - 1]}` : teile[0]} ${a0 === a1 ? `im Jahr ${a0}` : `zwischen ${a0} und ${a1}`}, einzeln im Plan.`;
-  }
-  const jahrVonIso = (iso) => Number(String(iso).slice(0, 4));
-  if (e.kontenLeerAb && !(e.lueckeAb && e.lueckeAb <= e.kontenLeerAb)) marken.push({ jahr: jahrVonIso(e.kontenLeerAb), monat: e.kontenLeerAb, art: "konten", text: "Konten aufgebraucht, danach aus Depots und weiteren Werten" });
-  for (const l of e.luecken ?? []) marken.push({ jahr: jahrVonIso(l.von), monat: l.von, art: "luecke", text: l.von === l.bis ? `Lücke ${monatJahr(l.von)}: es fehlen ${eur(fehlbetrag(l))}` : `Lücke ${monatJahr(l.von)} bis ${monatJahr(l.bis)}: es fehlen bis zu ${eur(fehlbetrag(l))}` });
-  if (e.aufgebrauchtAb) marken.push({ jahr: jahrVonIso(e.aufgebrauchtAb), monat: e.aufgebrauchtAb, art: "leer", text: "Vermögen aufgebraucht" });
-  marken.sort((a, b) => (a.monat < b.monat ? -1 : a.monat > b.monat ? 1 : a.art.localeCompare(b.art)));
-  const reichweite = {
-    von, bis, alterVon: e.alter, geburtsjahr: e.geburtsjahr, reicht: !e.aufgebrauchtAb, lueckenlos: (e.luecken ?? []).length === 0, luecken: e.luecken ?? [],
-    aufgebrauchtAb: e.aufgebrauchtAb ?? null, lueckeAb: e.lueckeAb ?? null, fehlEnde: e.fehlEnde ?? 0,
-    marken, sammel, inflation: e.inflation ?? 0, dazu: e.festModus === "dazu", nachhaltig: e.nachhaltigMonat ?? null,
-  };
-
   const bankTag = String(stand.bankdaten ?? stand.erstellt ?? "").slice(0, 10);
-  const tageAlt = tageZwischen(bankTag, heuteIso);
-  return { gesamt, schulden: e.schuldenHeute ?? 0, netto: e.nettoVermoegen ?? gesamt, teile, entnahmen, reichweite, standText: zeitpunkt(stand.bankdaten ?? stand.erstellt), tageAlt, alter: e.alter };
+  return { gesamt: e.gesamt, schulden: e.schuldenHeute ?? 0, netto: e.nettoVermoegen ?? e.gesamt, entnahmen, tageAlt: tageZwischen(bankTag, heuteIso) };
 }
 
 /**
  * Entnahmen im laufenden Kalenderjahr gegen den Plan, für die Jahreskurve. Gezählt wird wie bei der Ist-Entnahme im
  * Monat (brutto oder netto, gezählt ab dem ersten Tag mit Daten), die von Hand vorgegebene Korrektur anteilig nach
- * Tagen. Der Plan verteilt die Entnahme aus dem Portfolio von heute gleichmäßig über das Jahr; beginnt die Zählung erst
- * in diesem Jahr, beginnt auch der Plan erst dann. Tage zählen ab dem 1. Januar (Index 0).
+ * Tagen. Der Plan kommt je Monat aus der Rechnung (bis heute nach den Eingaben, danach aus der Hochrechnung) und wird
+ * gleichmäßig auf die Tage verteilt: je Tag ein Zwölftel des Jahres, also Monatsplan × 12 / Tage im Jahr. Ändert sich
+ * der Plan im Jahr nicht, ist das der Monatsplan gleichmäßig über das Jahr. Beginnt die Zählung erst in diesem Jahr,
+ * beginnt auch der Plan erst dann. Tage zählen ab dem 1. Januar (Index 0).
+ * planMonate: Plan je Monat (12 Werte), planMonat: der Plan des laufenden Monats, planKurve: Plan aufsummiert je Tag.
  * Ergebnis null, solange es keine gezählten Entnahmen gibt.
  */
 export function entnahmenJahr(stand) {
@@ -178,9 +140,15 @@ export function entnahmenJahr(stand) {
   const kurve = [];
   let summe = 0;
   for (let i = 0; i <= h; i++) { summe += tag[i]; kurve.push(summe); }
-  const planTag = e.planPortfolioMonat * 12 / tageJahr, soll = planTag * Math.max(0, h - s + 1), jahresplan = planTag * (tageJahr - s);
+  const planMonate = e.planJahr?.jahr === jahr ? e.planJahr.monate.slice() : new Array(12).fill(e.planPortfolioMonat);
+  const monatVonTag = (i) => new Date(Date.UTC(jahr, 0, 1 + i)).getUTCMonth();
+  const planKurve = new Array(tageJahr);
+  let plan = 0;
+  for (let i = 0; i < tageJahr; i++) { if (i >= s) plan += planMonate[monatVonTag(i)] * 12 / tageJahr; planKurve[i] = plan; }
+  const soll = h >= s ? planKurve[h] : 0, jahresplan = planKurve[tageJahr - 1];
+  const planMonat = planMonate[Number(heute.slice(5, 7)) - 1], planStart = planMonate[monatVonTag(Math.min(s, tageJahr - 1))];
   const ratio = soll > 0 ? summe / soll : summe > 0 ? 9 : 0;
-  const status = soll < e.planPortfolioMonat / 2 ? "offen" : ratio <= 1.0 ? "im_plan" : ratio <= 1.15 ? "leicht_ueber" : "ueber";
+  const status = soll < planStart / 2 ? "offen" : ratio <= 1.0 ? "im_plan" : ratio <= 1.15 ? "leicht_ueber" : "ueber";
   return { jahr, start, heute, tageJahr, startTag: s, heuteTag: h, ist: summe, soll, jahresplan, frei: jahresplan - summe, differenz: summe - soll,
-    status, kurve, monate, planMonat: e.planPortfolioMonat, brutto, korrektur: korr };
+    status, kurve, monate, planMonat, planMonate, planKurve, brutto, korrektur: korr };
 }

@@ -145,7 +145,8 @@ export function faelle(plan) {
   ];
 }
 
-const zeile = (id, name, r, e) => ({ id, name, lueckeAb: r.lueckeAb, aufgebrauchtAb: r.aufgebrauchtAb, nachhaltig: r.nachhaltigMonat, quote: e.quote, ohneLuecke: e.ohneLuecke });
+// je Fall auch die Aufteilung der Verläufe: ohne Lücke, mit zeitweiser Lücke, aufgebraucht (zusammen 1)
+const zeile = (id, name, r, e) => ({ id, name, lueckeAb: r.lueckeAb, aufgebrauchtAb: r.aufgebrauchtAb, nachhaltig: r.nachhaltigMonat, quote: e.quote, ohneLuecke: e.ohneLuecke, mitLuecke: e.mitLuecke, aufgebraucht: e.aufgebraucht });
 const fallZeile = (stand, f) => { const s = { ...stand, plan: f.plan }, r = rechne(s); return zeile(f.id, f.name, r, verlaeufe(s, { mitBahn: false, r })); };
 
 /** Was wäre, wenn: je Fall Reichweite, dauerhaft möglicher Bedarf und Erfolgsquote; die erste Zeile ist der Plan selbst. */
