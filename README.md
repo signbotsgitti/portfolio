@@ -9,14 +9,15 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 1.4 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 1.5 – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Konten und Depots
     (eigene Namen, Assetklasse je Wertpapier), Sonstige Werte, Annahmen (Rendite und Schwankung je Assetklasse mit
     Empfehlung, Inflation, Steuern auf Erträge, Reihenfolge und Zählweise der Entnahmen) und Ziele.
-  - **Übersicht je Thema:** Einkünfte, Ausgaben, Versicherungen, Renten und Sonstige Werte zeigen zuerst eine Übersicht,
-    geordnet nach Zuordnung (Haushalt, dann die Personen) mit Summe; ein Tipp auf eine Zeile öffnet die Eingabe des Eintrags.
+  - **Übersicht je Thema:** Einkünfte, Ausgaben, Versicherungen, Renten und Sonstige Werte zeigen zuerst eine Übersicht:
+    je Zuordnung (Haushalt, dann die Personen) eine Zeile mit Summe, darunter die Summe über alle. Ein Tipp auf eine Zeile
+    klappt ihre Einträge auf, ein Tipp auf einen Eintrag öffnet seine Eingabe.
   - **Ziele:** Feste Ausgaben, Versicherungsbeiträge und Kreditraten sind die fixen Ausgaben; eingetragen wird nur, was
     darüber hinaus zum Leben gebraucht wird (in Stufen). Eine Übersicht zeigt je Zeitpunkt Einnahmen, fixe Ausgaben,
     den Betrag zum Leben und die Entnahme aus dem Vermögen, die sich daraus ergibt.

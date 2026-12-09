@@ -175,26 +175,43 @@ export function themaDerKarte(f, pfad) {
   return { einnahmen: "einkuenfte", renten: "renten", ausgaben: "ausgaben", versicherungen: "versicherungen", werte: "werte", kredite: "werte", einmal: x.art === "abfluss" ? "ausgaben" : "einkuenfte" }[was] ?? null;
 }
 
+/** Zuordnung eines Eintrags als Gruppe der Übersicht: "" Haushalt, sonst die Nummer der Person. */
+const gruppeNr = (f, nr) => (leer(nr) || !liste(f.personen)[Number(nr)] ? "" : String(Number(nr)));
+/** Schlüssel der Gruppe, in der die Karte mit diesem Pfad in der Übersicht steht (Thema|Gruppe); null, wenn es sie nicht gibt. */
+export function gruppeDerKarte(f, pfad) {
+  const thema = themaDerKarte(f, pfad); if (!thema) return null;
+  const [was, nr] = String(pfad).split(T);
+  return `${thema}${T}${was === "einmal" || was === "kredite" ? "e" : gruppeNr(f, liste(f[was])[Number(nr)].person)}`;
+}
+let aufGruppen = new Set();
 /**
- * Übersicht eines Themas: je Zuordnung (Haushalt, dann die Personen) ein Kästchen mit einer Zeile je Eintrag und der
- * Summe dessen, was heute läuft. Ein Tipp auf eine Zeile öffnet die Detaileingabe des Eintrags.
+ * Übersicht eines Themas: eine Zeile je Zuordnung (Haushalt, dann die Personen) mit der Summe dessen, was heute läuft,
+ * darunter die Summe über alle. Ein Tipp auf eine Zeile klappt ihre Einträge auf, ein Tipp auf einen Eintrag öffnet seine Eingabe.
  * eintraege: [{ pfad, name, notiz, betrag (Zahl oder null), laeuft, endet (schon beendet), person }], einmalig: [{ pfad, name, notiz, betrag }].
  */
-function htmlUebersicht(f, eintraege, einmalig, { leerText, einmalTitel = "", heuteWort = "heute ", gesamtText = "Gesamt im Monat, heute" }) {
+function htmlUebersicht(f, id, eintraege, einmalig, { leerText, einmalTitel = "", einmalNotiz = "", je = " pro Monat", mitKuenftigem = false }) {
   const geld = (x) => (x === null ? "–" : eur(x));
   const reihe = (e, blass) => `<button type="button" class="uz${blass ? " blass" : ""}" data-akt="karte-auf" data-karte="${esc(e.pfad)}"><span class="uz-text"><span>${esc(e.name?.trim() || "ohne Namen")}</span>${e.notiz ? `<span class="hin">${esc(e.notiz)}</span>` : ""}</span><span class="uz-betrag">${geld(e.betrag)}</span><span class="uz-pfeil" aria-hidden="true">›</span></button>`;
-  const summe = (liste_) => liste_.filter((e) => e.laeuft).reduce((s, e) => s + (e.betrag ?? 0), 0);
-  const gruppen = ["", ...liste(f.personen).map((_, i) => String(i))].map((nr) => [nr, eintraege.filter((e) => (leer(e.person) || !liste(f.personen)[Number(e.person)] ? "" : String(e.person)) === nr)]).filter(([, l]) => l.length);
-  const spaeter = eintraege.filter((e) => !e.endet).reduce((s, e) => s + (e.betrag ?? 0), 0), heute = summe(eintraege);
-  return `${gruppen.map(([nr, l]) => `<div class="karte uebersicht"><div class="k-kopf"><span>${esc(personName(f, nr))}</span><span class="summe">${heuteWort}${eur(summe(l))}</span></div>${l.map((e) => reihe(e, !e.laeuft)).join("")}</div>`).join("")}
-    ${eintraege.length ? `<p class="gesamt-zeile"><span>${gesamtText}</span><b>${eur(heute)}</b></p>${Math.abs(spaeter - heute) > 0.5 ? `<p class="gesamt-zeile neben"><span>mit allem, was noch beginnt</span><b>${eur(spaeter)}</b></p>` : ""}` : hin(leerText)}
-    ${einmalig.length ? `<div class="karte uebersicht"><div class="k-kopf"><span>${einmalTitel}</span></div>${einmalig.map((e) => reihe(e, false)).join("")}</div>` : ""}`;
+  const summe = (l) => l.filter((e) => e.laeuft).reduce((s, e) => s + (e.betrag ?? 0), 0);
+  const kommt = (l) => l.filter((e) => !e.endet).reduce((s, e) => s + (e.betrag ?? 0), 0);
+  const betrag = (x, mitJe) => `<span class="ug-summe">${eur(x)}${mitJe && je ? `<span class="je">${je}</span>` : ""}</span>`;
+  // große Zahl: was heute läuft; bei Renten (mitKuenftigem) alles, was läuft oder noch beginnt. Weicht das andere ab, steht es klein darunter.
+  const gross = (l) => (mitKuenftigem ? kommt(l) : summe(l));
+  const spaeter = (l) => (Math.abs(kommt(l) - summe(l)) > 0.5 ? `<span class="hin">${mitKuenftigem ? `davon heute: ${eur(summe(l))}` : `mit allem, was noch beginnt: ${eur(kommt(l))}`}</span>` : "");
+  const gruppe = (nr, titel, notiz, x, mitJe, zeilen) => {
+    const auf = aufGruppen.has(`${id}${T}${nr}`);
+    return `<button type="button" class="ug" data-akt="gruppe" data-gruppe="${esc(`${id}${T}${nr}`)}" aria-expanded="${auf}"><span class="uz-text"><span>${esc(titel)}</span>${notiz}</span>${betrag(x, mitJe)}<span class="uz-pfeil" aria-hidden="true">›</span></button><div class="ug-inhalt"${auf ? "" : " hidden"}>${zeilen}</div>`;
+  };
+  const gruppen = ["", ...liste(f.personen).map((_, i) => String(i))].map((nr) => [nr, eintraege.filter((e) => gruppeNr(f, e.person) === nr)]).filter(([, l]) => l.length);
+  return `${eintraege.length ? `<div class="karte uebersicht">${gruppen.map(([nr, l]) => gruppe(nr, personName(f, nr), spaeter(l), gross(l), true, l.map((e) => reihe(e, !e.laeuft)).join(""))).join("")}
+      <p class="ug us"><span class="uz-text"><span>Summe</span>${spaeter(eintraege)}</span>${betrag(gross(eintraege), true)}<span></span></p></div>` : hin(leerText)}
+    ${einmalig.length ? `<div class="karte uebersicht">${gruppe("e", einmalTitel, einmalNotiz ? `<span class="hin">${einmalNotiz}</span>` : "", einmalig.reduce((s, e) => s + (e.betrag ?? 0), 0), false, einmalig.map((e) => reihe(e, false)).join(""))}</div>` : ""}`;
 }
 
-export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = null) {
+export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = null, auf = null) {
   if (!stand || !f) return `<h1 class="thema">Einstellungen</h1><p class="klein oben">Noch kein Datenstand.</p>${htmlGeraet(info)}`;
   jahrHeute = Number(String(stand.heute).slice(0, 4)) || jahrHeute;
-  const offenThema = themaDerKarte(f, offen); offenPfad = offenThema ? offen : null;
+  const offenThema = themaDerKarte(f, offen); offenPfad = offenThema ? offen : null; aufGruppen = auf ?? new Set();
   // Themen mit Übersicht: zuerst die Übersicht; ist eine Karte geöffnet, stehen stattdessen nur ihre Felder da
   const mitUebersicht = (id, uebersicht, karten, knoepfe) => (offenThema === id
     ? `<button class="knopf zweit schmal zurueck" type="button" data-akt="zur-uebersicht">Zur Übersicht</button>${karten}`
@@ -239,11 +256,11 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
       ${zeile(zelle(2, "Betrag €", zahlfeld(`${p}${T}betrag`, e.betrag, "Betrag in €")), datum("Im Monat", `${p}${T}am`, e.am, "Monat der Zahlung", { alter: true, personFeld: `${p}${T}person` }))}
       ${art === "zufluss" ? htmlZiele(p, e, "Die Zahlung fließt in") : ""}</div>` : ""; }).join("");
   const einkuenfte = mitUebersicht("einkuenfte",
-    htmlUebersicht(f, liste(f.einnahmen).map((x, i) => laufend("einnahmen", x, i)), einmalige("zufluss"), { leerText: "Noch keine laufenden Einkünfte eingetragen.", einmalTitel: "Einmalige Einnahmen" }),
+    htmlUebersicht(f, "einkuenfte", liste(f.einnahmen).map((x, i) => laufend("einnahmen", x, i)), einmalige("zufluss"), { leerText: "Noch keine laufenden Einkünfte eingetragen.", einmalTitel: "Einmalige Einnahmen" }),
     `${liste(f.einnahmen).map((e, i) => htmlEinnahme("einnahmen", e, i, f, "einkunft", mieteWahl)).join("")}${einmal("zufluss")}`,
     `<div class="zeile">${dazu("einnahmen", "Einkunft", "einnahme").replace("schmal", "schmal b2")}${dazu("einmal", "Einmalige Einnahme", "zufluss").replace("schmal", "schmal b2")}</div>`);
   const renten = mitUebersicht("renten",
-    htmlUebersicht(f, liste(f.renten).map((x, i) => laufend("renten", x, i)), [], { leerText: "Noch keine Rente eingetragen." }),
+    htmlUebersicht(f, "renten", liste(f.renten).map((x, i) => laufend("renten", x, i)), [], { leerText: "Noch keine Rente eingetragen.", mitKuenftigem: true }),
     liste(f.renten).map((e, i) => htmlEinnahme("renten", e, i, f, "rente")).join(""), dazu("renten", "Rente hinzufügen", "einnahme"));
 
   // ---- Ausgaben
@@ -252,7 +269,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
         : zeile(zelle(4, "Name", eingabe(`ausgaben${T}${i}${T}name`, a.name, { ph: "z. B. Vereine", name: "Name der festen Ausgabe" }))) + verdeckt(`ausgaben${T}${i}${T}person`, a.person ?? "")}
       ${zeile(zelle(2, "€ im Monat", zahlfeld(`ausgaben${T}${i}${T}betrag`, a.betrag, "Betrag in € im Monat")), datum("Ende, falls befristet", `ausgaben${T}${i}${T}bis`, a.bis, "Ende"))}</div>`).join("");
   const ausgaben = mitUebersicht("ausgaben",
-    htmlUebersicht(f, liste(f.ausgaben).map((x, i) => laufend("ausgaben", { ...x, ab: "" }, i)), einmalige("abfluss"), { leerText: "Noch keine festen Ausgaben eingetragen.", einmalTitel: "Einmalige Ausgaben" }),
+    htmlUebersicht(f, "ausgaben", liste(f.ausgaben).map((x, i) => laufend("ausgaben", { ...x, ab: "" }, i)), einmalige("abfluss"), { leerText: "Noch keine festen Ausgaben eingetragen.", einmalTitel: "Einmalige Ausgaben" }),
     `${feste}${einmal("abfluss")}`,
     `<div class="zeile">${dazu("ausgaben", "Feste Ausgabe", "ausgabe").replace("schmal", "schmal b2")}${dazu("einmal", "Einmalige Ausgabe", "abfluss").replace("schmal", "schmal b2")}</div>`);
 
@@ -280,7 +297,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
     return { pfad: `versicherungen${T}${i}`, name: w.name, betrag: leseZahl(w.beitrag), laeuft: laeuft("", bis), endet: vorbei(bis), person: w.person,
       notiz: [leer(w.beitrag) ? "" : zeit("", w.beitragBis), mit ? `Auszahlung ${leseZahl(w.auszahlung) ? `${eur(leseZahl(w.auszahlung))} ` : ""}${mon(w.verkauf)}`.trim() : ""].filter(Boolean).join(", ") }; };
   const versicherungen = mitUebersicht("versicherungen",
-    htmlUebersicht(f, liste(f.versicherungen).map(versZeile), [], { leerText: "Noch keine Versicherung eingetragen." }), versKarten, dazu("versicherungen", "Versicherung hinzufügen", "versicherung"));
+    htmlUebersicht(f, "versicherungen", liste(f.versicherungen).map(versZeile), [], { leerText: "Noch keine Versicherung eingetragen." }), versKarten, dazu("versicherungen", "Versicherung hinzufügen", "versicherung"));
 
   // ---- Immobilien
   const immobilien = abschnitt("Immobilien", `${liste(f.immobilien).map((w, i) => {
@@ -320,11 +337,11 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
   const kreditKarten = liste(f.kredite).map((k, i) => htmlKredit("kredite", k, i, "karte", immoWahl,
     mitPerson ? zeile(zelle(2, "Zuordnung", wahl(`kredite${T}${i}${T}person`, k.person ?? "", personWahl(f), "Zuordnung des Kredits"))) : verdeckt(`kredite${T}${i}${T}person`, k.person ?? ""), kk(`kredite${T}${i}`))).join("");
   const werte = mitUebersicht("werte",
-    htmlUebersicht(f, liste(f.werte).map((w, i) => ({ pfad: `werte${T}${i}`, name: w.name, betrag: leseZahl(w.wert), laeuft: true, endet: false, person: w.person,
+    htmlUebersicht(f, "werte", liste(f.werte).map((w, i) => ({ pfad: `werte${T}${i}`, name: w.name, betrag: leseZahl(w.wert), laeuft: true, endet: false, person: w.person,
         notiz: [KURZ(w.klasse ?? "Sonstiges"), w.liquide === "ja" ? "laufend entnehmbar" : mon(w.verkauf) ? `Verkauf ${mon(w.verkauf)}` : ""].filter(Boolean).join(", ") })),
       liste(f.kredite).map((k, i) => ({ pfad: `kredite${T}${i}`, name: k.name, betrag: leseZahl(k.heute),
         notiz: [leseZahl(k.rate) ? `Rate ${eur(leseZahl(k.rate))}` : "", mon(k.ende) ? `endet ${mon(k.ende)}` : "", mitPerson ? personName(f, k.person) : ""].filter(Boolean).join(", ") })),
-      { leerText: "Noch keine weiteren Werte eingetragen.", einmalTitel: "Kredite ohne Immobilie, Restschuld", heuteWort: "", gesamtText: "Werte gesamt, heute" }),
+      { leerText: "Noch keine weiteren Werte eingetragen.", einmalTitel: "Kredite ohne Immobilie", einmalNotiz: "Restschuld", je: "" }),
     `${wertKarten}${kreditKarten}`,
     `<div class="zeile">${dazu("werte", "Wert", "wert").replace("schmal", "schmal b2")}${dazu("kredite", "Kredit", "kredit").replace("schmal", "schmal b2")}</div>`);
 
@@ -353,13 +370,13 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
 
   return `<form class="einst" data-form="einstellungen" novalidate>
     ${teil("haushalt", "Haushalt", "", haushalt)}
-    ${teil("einkuenfte", "Einkünfte", offenThema === "einkuenfte" ? "" : "Netto im Monat, ohne Renten. Mieten stehen bei ihrer Immobilie. Antippen öffnet die Eingabe.", einkuenfte)}
-    ${teil("ausgaben", "Ausgaben", offenThema === "ausgaben" ? "" : "Im Monat, ohne Kreditraten und Versicherungsbeiträge. Antippen öffnet die Eingabe.", ausgaben)}
-    ${teil("versicherungen", "Versicherungen", offenThema === "versicherungen" ? "" : "Beiträge im Monat, und was eine Versicherung später auszahlt. Antippen öffnet die Eingabe.", versicherungen)}
+    ${teil("einkuenfte", "Einkünfte", offenThema === "einkuenfte" ? "" : "Netto im Monat, ohne Renten. Mieten stehen bei ihrer Immobilie. Antippen zeigt die Einträge.", einkuenfte)}
+    ${teil("ausgaben", "Ausgaben", offenThema === "ausgaben" ? "" : "Im Monat, ohne Kreditraten und Versicherungsbeiträge. Antippen zeigt die Einträge.", ausgaben)}
+    ${teil("versicherungen", "Versicherungen", offenThema === "versicherungen" ? "" : "Beiträge im Monat, und was eine Versicherung später auszahlt. Antippen zeigt die Einträge.", versicherungen)}
     ${teil("immobilien", "Immobilien", "Je Immobilie Wert, Mieten, Kredite und Verkauf. Beim Verkauf endet die Miete, die Kredite werden aus dem Erlös getilgt.", immobilien)}
-    ${teil("renten", "Renten", offenThema === "renten" ? "" : "Netto im Monat. Antippen öffnet die Eingabe.", renten)}
+    ${teil("renten", "Renten", offenThema === "renten" ? "" : "Netto im Monat, auch was erst später beginnt. Antippen zeigt die Einträge.", renten)}
     ${teil("konten", "Konten und Depots", "", konten)}
-    ${teil("werte", "Sonstige Werte", offenThema === "werte" ? "" : "Werte außerhalb von Konten, Depots und Immobilien, und Kredite ohne Immobilie. Antippen öffnet die Eingabe.", werte)}
+    ${teil("werte", "Sonstige Werte", offenThema === "werte" ? "" : "Werte außerhalb von Konten, Depots und Immobilien, und Kredite ohne Immobilie. Antippen zeigt die Einträge.", werte)}
     ${teil("annahmen", "Annahmen", "", annahmen)}
     ${teil("ziele", "Ziele", "", ziele)}
     </form>

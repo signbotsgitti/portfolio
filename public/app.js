@@ -6,9 +6,9 @@ import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encr
 import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, eur, fehlbetrag, monatJahr as monatText } from "./lib/stand.js";
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
-import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
+import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -34,6 +34,7 @@ const S = {
   planSicht: "klassen", planZeile: 0,     // Zeichnung im Plan: Assetklassen oder Bandbreite; gewählter Zeitpunkt (Zeile der Jahresrechnung)
   thema: "haushalt",                      // Thema der Einstellungen (Kacheln unten)
   offen: null,                            // Karte, deren Detaileingabe offen ist (Pfad im Formular wie "einnahmen|0"); null: die Übersicht des Themas
+  auf: new Set(),                         // aufgeklappte Gruppen der Übersichten ("thema|gruppe")
   form: null,                             // Formular der Einstellungen, solange die Seite offen ist
 };
 S.tab = ABTEILUNGEN.some((a) => a.id === LS.get("tab")) ? LS.get("tab") : "ueberblick";
@@ -274,7 +275,7 @@ function geaendertesObjekt(plan) {
 }
 function oeffneEinstellungen() {
   if (S.tab === "einstellungen") { if (ungespeichert()) { toast("Erst speichern oder verwerfen."); return; } S.tab = S.vorher; S.form = null; }
-  else { S.vorher = S.tab; S.tab = "einstellungen"; S.form = basisPlan() ? formAusPlan(basisPlan()) : null; }
+  else { S.vorher = S.tab; S.tab = "einstellungen"; S.form = basisPlan() ? formAusPlan(basisPlan()) : null; S.auf.clear(); }
   render(); window.scrollTo(0, 0);
 }
 
@@ -327,7 +328,7 @@ function render() {
     const mitForm = brauchbar && S.form;
     document.body.classList.toggle("mit-leiste", Boolean(brauchbar && !mitForm));
     document.body.classList.toggle("mit-unten", Boolean(mitForm));
-    app.innerHTML = htmlKopf() + `<main class="seite seite-einstellungen">${htmlEinstellungen(mitForm ? S.stand : null, S.form, geraetInfo(), S.thema, S.offen)}</main>`
+    app.innerHTML = htmlKopf() + `<main class="seite seite-einstellungen">${htmlEinstellungen(mitForm ? S.stand : null, S.form, geraetInfo(), S.thema, S.offen, S.auf)}</main>`
       + (mitForm ? htmlUnten(S.thema, true) : brauchbar ? htmlLeiste() : "");
     aktualisiereAktion();
     beobachteUnten();
@@ -481,8 +482,16 @@ document.addEventListener("click", async (e) => {
       window.scrollTo(0, 0);
     }
   } else if (akt === "karte-auf" || akt === "zur-uebersicht") {
+    // zurück aus der Eingabe: die Gruppe des Eintrags ist aufgeklappt (auch wenn er eben neu zugeordnet wurde)
+    const zurueckVon = akt === "zur-uebersicht" ? S.offen : null;
     S.form = leseForm($("#app")); S.offen = akt === "karte-auf" ? el.dataset.karte : null;
+    const gruppe = zurueckVon ? gruppeDerKarte(S.form, zurueckVon) : null; if (gruppe) S.auf.add(gruppe);
     render(); window.scrollTo(0, 0);
+  } else if (akt === "gruppe") {
+    // Gruppe der Übersicht auf- oder zuklappen (ohne neu zu zeichnen)
+    const auf = !S.auf.has(el.dataset.gruppe);
+    if (auf) S.auf.add(el.dataset.gruppe); else S.auf.delete(el.dataset.gruppe);
+    el.setAttribute("aria-expanded", String(auf)); if (el.nextElementSibling) el.nextElementSibling.hidden = !auf;
   } else if (akt === "empfehlungen") {
     const y = window.scrollY;
     S.form = leseForm($("#app"));
