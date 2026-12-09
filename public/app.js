@@ -1,4 +1,4 @@
-// Portfolio – Steuerung. Schlüssel und Verschlüsselung: lib/crypto.js. Rechnung: lib/rechnung.js. Einstellungen: lib/plan.js.
+// Tragweite – Steuerung. Schlüssel und Verschlüsselung: lib/crypto.js. Rechnung: lib/rechnung.js. Einstellungen: lib/plan.js.
 // Zwei Fächer in der Datenbank, beide verschlüsselt: „stand“ (Bankdaten, schreibt das Surface-Programm) und
 // „plan“ (Einstellungen, schreibt die App). Lesbar wird beides erst hier auf dem Gerät.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
@@ -8,7 +8,7 @@ import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, pl
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "1.12.0";
+const VERSION = "2.0.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -374,10 +374,11 @@ const istInstalliert = window.navigator.standalone === true || window.matchMedia
 
 function htmlSchloss() {
   const tipp = istIos && !istInstalliert
-    ? `<p class="tipp">Am iPhone zuerst über „Teilen“ zum Home-Bildschirm hinzufügen und das Kennwort dann in der App vom Home-Bildschirm eingeben. Safari und die App merken es sich getrennt.</p>`
+    ? `<p class="tipp">${icon("i-info")}<span>Am iPhone zuerst über „Teilen“ zum Home-Bildschirm hinzufügen und das Kennwort dann in der App vom Home-Bildschirm eingeben. Safari und die App merken es sich getrennt.</span></p>`
     : "";
   return `<main class="schloss">
-    <h1>Portfolio entsperren</h1>
+    <div class="siegel">${icon("i-lock")}</div>
+    <h1>Tragweite entsperren</h1>
     <p>${esc(S.sperrText ?? "Das Kennwort steht im Programm auf dem Surface: Einstellungen, ganz unten. Es wird auf diesem Gerät nur einmal gebraucht.")}</p>
     <form data-form="entsperren" novalidate>
       <label for="kennwort">Kennwort</label>
@@ -414,8 +415,9 @@ function htmlKopf() {
     : `<p class="hinweis">Neue Fassung der App: Der Plan ist umgerechnet. Bitte in den Einstellungen prüfen und speichern.</p>`;
   if (!S.gemerkt) hinweise += `<p class="hinweis">Dieses Gerät kann das Kennwort nicht speichern (privater Modus?). Es wird beim nächsten Öffnen wieder gebraucht.</p>`;
   const offen = S.tab === "einstellungen";
-  return `<header class="kopf"><p class="stand">${zeile}</p>
-    <button class="rund" type="button" data-akt="einstellungen" aria-label="${offen ? "Einstellungen schließen" : "Einstellungen"}" aria-pressed="${offen}">${icon(offen ? "i-close" : "i-gear")}</button></header>${hinweise}`;
+  return `<header class="kopf"><p class="stand">${zeile}</p><div class="kopf-knoepfe">
+    ${st && !offen ? `<button class="rund" type="button" data-akt="aktualisieren" aria-label="Bankdaten neu laden">${icon("i-refresh")}</button>` : ""}
+    <button class="rund" type="button" data-akt="einstellungen" aria-label="${offen ? "Einstellungen schließen" : "Einstellungen"}" aria-pressed="${offen}">${icon(offen ? "i-close" : "i-gear")}</button></div></header>${hinweise}`;
 }
 
 function htmlLeer() {
@@ -473,6 +475,9 @@ document.addEventListener("click", async (e) => {
   if (akt === "tab") {
     if (S.tab === "einstellungen" && ungespeichert()) { toast("Erst speichern oder verwerfen."); return; }
     if (el.dataset.tab !== S.tab) { S.tab = el.dataset.tab; S.form = null; LS.set("tab", S.tab); render(); window.scrollTo(0, 0); }
+    // aus dem Überblick direkt zu einer Karte (etwa „Lücke schließen“)
+    const ziel = el.dataset.ziel ? document.getElementById(el.dataset.ziel) : null;
+    if (ziel) ziel.scrollIntoView({ block: "start" });
   } else if (akt === "thema") {
     // Wechsel des Themas; ein Tipp auf das Thema selbst führt aus der Detaileingabe zurück zur Übersicht
     if (THEMEN.some((t) => t.id === el.dataset.thema) && (el.dataset.thema !== S.thema || S.offen !== null)) {

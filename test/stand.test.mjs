@@ -1,8 +1,9 @@
 // Überblick: Zahlen für die erste Seite, Marken der Maßkette, Schreibweisen.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ueberblick, ergebnis, pruefe, eur, prozent, monatJahr, monat, datum, quoteText, fehlbetrag, tageZwischen, EREIGNIS_WORT } from "../public/lib/stand.js";
+import { ueberblick, entnahmenJahr, ergebnis, pruefe, eur, prozent, monatJahr, monat, datum, quoteText, fehlbetrag, tageZwischen, EREIGNIS_WORT } from "../public/lib/stand.js";
 import { muster } from "./_muster.mjs";
+const nahe = (a, b, was) => assert.ok(Math.abs(a - b) < 1e-6, `${was}: ${a} statt ${b}`);
 
 const flach = (t) => t.replace(/ /g, " ");
 
@@ -12,6 +13,24 @@ test("Schreibweisen", () => {
   assert.equal(quoteText(0.8855), 89); assert.equal(quoteText(1), 100); assert.equal(quoteText(0.999), 99, "nie aufgerundet auf 100"); assert.equal(quoteText(0.0004), 1, "nie abgerundet auf 0"); assert.equal(quoteText(0), 0);
   assert.equal(fehlbetrag({ max: 1000, preis: 1.25 }), 800); assert.equal(fehlbetrag({ max: 1000, preis: 1.25 }, false), 1000); assert.equal(fehlbetrag({ max: 1000 }), 1000);
   assert.deepEqual(Object.keys(EREIGNIS_WORT), ["tilgung", "anschluss", "zwischen", "abloesung", "zufluss", "abfluss"]);
+});
+
+test("Entnahmen im Jahr: Ist, Plan bis heute und Kurve", () => {
+  const st = muster(), j = entnahmenJahr(st), r = ergebnis(st);
+  const imJahr = (st.tage ?? []).filter((t) => t.d >= j.start && t.d <= j.heute);
+  assert.equal(j.jahr, 2026); assert.equal(j.heute, "2026-12-07"); assert.equal(j.tageJahr, 365);
+  nahe(j.ist, imJahr.reduce((s, t) => s + t.raus, 0), "brutto: alle Abflüsse des Jahres");
+  nahe(j.kurve[j.kurve.length - 1], j.ist, "Kurve endet beim Ist"); assert.equal(j.kurve.length, j.heuteTag + 1);
+  nahe(j.soll, r.planPortfolioMonat * 12 / 365 * (j.heuteTag - j.startTag + 1), "Plan anteilig bis heute");
+  if (j.startTag === 0) nahe(j.jahresplan, r.planPortfolioMonat * 12, "ganzes Jahr: zwölf Monatspläne");
+  nahe(j.monate.reduce((s, m) => s + (m.wert ?? 0), 0), j.ist, "Monate ergeben das Jahr"); assert.equal(j.monate[11].wert !== null, true); assert.equal(j.monate.length, 12);
+  assert.equal(j.status, j.ist <= j.soll ? "im_plan" : j.ist <= j.soll * 1.15 ? "leicht_ueber" : "ueber");
+  const netto = entnahmenJahr(muster({ istRechnung: "netto" }));
+  nahe(netto.ist, imJahr.reduce((s, t) => s + t.raus - t.rein, 0), "netto: Zuflüsse abgezogen");
+  const k = entnahmenJahr(muster({ korrektur: { ab: "2025-07-01", bis: "2026-06-30", betrag: 36500 } }));
+  const danach = (st.tage ?? []).filter((t) => t.d > "2026-06-30" && t.d <= "2026-12-07").reduce((s, t) => s + t.raus, 0);
+  nahe(k.ist, danach + 36500 * (tageZwischen("2026-01-01", "2026-06-30") + 1) / (tageZwischen("2025-07-01", "2026-06-30") + 1), "Korrektur nur mit dem Teil in diesem Jahr");
+  assert.equal(entnahmenJahr({ ...st, tage: [] }), null);
 });
 
 test("Prüfung des Datenstands", () => {

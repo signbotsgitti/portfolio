@@ -1,14 +1,14 @@
 {
-  "name": "Portfolio",
-  "short_name": "Portfolio",
+  "name": "Tragweite",
+  "short_name": "Tragweite",
   "description": "Vermögensübersicht, verschlüsselt und nur mit Kennwort lesbar",
   "id": "./",
   "scope": "./",
   "start_url": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0e2440",
-  "theme_color": "#0e2440",
+  "background_color": "#0F2620",
+  "theme_color": "#0F2620",
   "lang": "de",
   "icons": [
     { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

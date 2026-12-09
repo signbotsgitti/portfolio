@@ -146,3 +146,41 @@ export function ueberblick(stand, heuteIso) {
   const tageAlt = tageZwischen(bankTag, heuteIso);
   return { gesamt, schulden: e.schuldenHeute ?? 0, netto: e.nettoVermoegen ?? gesamt, teile, entnahmen, reichweite, standText: zeitpunkt(stand.bankdaten ?? stand.erstellt), tageAlt, alter: e.alter };
 }
+
+/**
+ * Entnahmen im laufenden Kalenderjahr gegen den Plan, für die Jahreskurve. Gezählt wird wie bei der Ist-Entnahme im
+ * Monat (brutto oder netto, gezählt ab dem ersten Tag mit Daten), die von Hand vorgegebene Korrektur anteilig nach
+ * Tagen. Der Plan verteilt die Entnahme aus dem Portfolio von heute gleichmäßig über das Jahr; beginnt die Zählung erst
+ * in diesem Jahr, beginnt auch der Plan erst dann. Tage zählen ab dem 1. Januar (Index 0).
+ * Ergebnis null, solange es keine gezählten Entnahmen gibt.
+ */
+export function entnahmenJahr(stand) {
+  const e = ergebnis(stand);
+  if (!e.istSeit) return null;
+  const heute = String(e.heute).slice(0, 10), jahr = Number(heute.slice(0, 4)), j0 = `${jahr}-01-01`;
+  const tageJahr = tageZwischen(j0, `${jahr}-12-31`) + 1, idx = (iso) => tageZwischen(j0, iso);
+  const start = e.istSeit > j0 ? String(e.istSeit).slice(0, 10) : j0, s = idx(start), h = idx(heute);
+  const brutto = e.istRechnung !== "netto", korr = e.korrektur;
+  const tag = new Array(h + 1).fill(0), monate = Array.from({ length: 12 }, (_, i) => ({ monat: `${jahr}-${String(i + 1).padStart(2, "0")}`, raus: 0, rein: 0, wert: i <= Number(heute.slice(5, 7)) - 1 ? 0 : null }));
+  for (const t of stand.tage ?? []) {
+    if (korr && t.d <= korr.bis) continue;
+    if (t.d < start || t.d > heute) continue;
+    const w = brutto ? t.raus : t.raus - t.rein, m = monate[Number(t.d.slice(5, 7)) - 1];
+    tag[idx(t.d)] += w; m.raus += t.raus; m.rein += t.rein; m.wert += w;
+  }
+  if (korr && korr.betrag > 0) { // nur der Teil der Korrektur, der in diesem Jahr bis heute liegt
+    const kTage = tageZwischen(korr.ab, korr.bis) + 1, a = korr.ab > start ? korr.ab : start, b = korr.bis < heute ? korr.bis : heute;
+    if (a <= b) for (let i = idx(a); i <= idx(b); i++) {
+      const anteil = korr.betrag / kTage, m = monate[new Date(Date.UTC(jahr, 0, 1 + i)).getUTCMonth()];
+      tag[i] += anteil; m.raus += anteil; m.wert += anteil;
+    }
+  }
+  const kurve = [];
+  let summe = 0;
+  for (let i = 0; i <= h; i++) { summe += tag[i]; kurve.push(summe); }
+  const planTag = e.planPortfolioMonat * 12 / tageJahr, soll = planTag * Math.max(0, h - s + 1), jahresplan = planTag * (tageJahr - s);
+  const ratio = soll > 0 ? summe / soll : summe > 0 ? 9 : 0;
+  const status = soll < e.planPortfolioMonat / 2 ? "offen" : ratio <= 1.0 ? "im_plan" : ratio <= 1.15 ? "leicht_ueber" : "ueber";
+  return { jahr, start, heute, tageJahr, startTag: s, heuteTag: h, ist: summe, soll, jahresplan, frei: jahresplan - summe, differenz: summe - soll,
+    status, kurve, monate, planMonat: e.planPortfolioMonat, brutto, korrektur: korr };
+}
