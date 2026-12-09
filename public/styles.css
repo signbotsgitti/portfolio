@@ -202,6 +202,8 @@ button { font: inherit; color: inherit; }
 
 /* Kleine Marken unter einem Eintrag */
 .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.liste li > .chips { grid-column: 1 / -1; }
+.liste.mit-farbe li > .chips { padding-left: 18px; }
 .chip { display: inline-block; padding: 1px 7px; border: 1px solid var(--feld-rand); border-radius: 4px; color: var(--tinte-2); font-size: 0.75rem; line-height: 1.5; }
 
 /* Tabellen */

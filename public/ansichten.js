@@ -185,7 +185,7 @@ function amEndeText(k, plan) {
   const wert = (plan.werte ?? []).find((w) => w.tilgt && w.tilgt === k.id);
   if (!(k.restAmEnde > 0)) return "";
   if (wert) return `dann ${eur(k.restAmEnde)} aus der Auszahlung ${esc(wert.name)} (${monatJahr(wert.verkauf)})`;
-  if (k.anschluss) return `dann Anschluss ${eur(k.restAmEnde)} zu ${stueck(k.anschluss.zins)} % Zins, ${stueck(k.anschluss.tilgung)} % Tilgung${k.anschluss.abloesung ? `, Ablösung ${monatJahr(k.anschluss.abloesung)}${k.anschluss.abloesungAus ? ` aus ${esc(KURZ(k.anschluss.abloesungAus))}` : ""}` : ""}`;
+  if (k.anschluss) return `dann Anschluss ${stueck(k.anschluss.zins)} % / ${stueck(k.anschluss.tilgung)} %${k.anschluss.abloesung ? `, Ablösung ${monatJahr(k.anschluss.abloesung)}${k.anschluss.abloesungAus ? ` aus ${esc(KURZ(k.anschluss.abloesungAus))}` : ""}` : ""}`;
   return `dann ${eur(k.restAmEnde)} zu tilgen${k.tilgungAus ? ` aus ${esc(KURZ(k.tilgungAus))}` : ""}`;
 }
 const chips = (l) => (l.filter(Boolean).length ? `<span class="chips">${l.filter(Boolean).map((t) => `<span class="chip">${t}</span>`).join("")}</span>` : "");
@@ -229,7 +229,7 @@ export function htmlVermoegen(stand) {
     const marken = [w.art === "immobilie" ? "" : esc(KURZ(w.klasse ?? "Sonstiges")),
       w.verkauf ? `${w.art === "auszahlung" ? "Auszahlung" : "Verkauf"} ${monatJahr(w.verkauf)}` : w.liquide ? "laufend entnehmbar" : "kein Verkauf geplant",
       mieten > 0 ? `Miete ${eur(mieten)} im Monat` : ""];
-    return `<li><span class="name ${kl(w.klasse ?? "Sonstiges")}"><span class="farbe"></span><span>${esc(w.name)}</span>${chips(marken)}</span><span class="wert">${eur(w.wert)}</span></li>`;
+    return `<li><span class="name ${kl(w.klasse ?? "Sonstiges")}"><span class="farbe"></span><span>${esc(w.name)}</span></span><span class="wert">${eur(w.wert)}</span>${chips(marken)}</li>`;
   }).join("");
 
   let entwicklung;
@@ -240,9 +240,8 @@ export function htmlVermoegen(stand) {
       <div><p class="was">Ertrag</p><p class="wie">${eur(r.ertragSeitStart)}</p></div></div>`;
 
   const objektName = (id) => (plan.werte ?? []).find((w) => w.id === id)?.name ?? null;
-  const schulden = (plan.schulden ?? []).map((k, i) => `<li><span class="name">${esc(k.name)}${chips([
-      k.objekt && objektName(k.objekt) ? esc(objektName(k.objekt)) : "", `bis ${monatJahr(k.ende)}`, amEndeText(k, plan), k.rate > 0 ? `Rate ${eur(k.rate)}` : ""])}</span>
-      <span class="wert">−${eur(r.kredite[i]?.h0 ?? k.heute)}</span></li>`).join("");
+  const schulden = (plan.schulden ?? []).map((k, i) => `<li><span class="name">${esc(k.name)}</span><span class="wert">−${eur(r.kredite[i]?.h0 ?? k.heute)}</span>${chips([
+      k.objekt && objektName(k.objekt) ? esc(objektName(k.objekt)) : "", `bis ${monatJahr(k.ende)}`, amEndeText(k, plan), k.rate > 0 ? `Rate ${eur(k.rate)}` : ""])}</li>`).join("");
 
   return `<header class="seitenkopf"><h1 class="titel">Vermögen</h1><p class="untertitel">${eur(r.gesamt)} gesamt${r.schuldenHeute > 0 ? `, nach Darlehen ${eur(r.nettoVermoegen)}` : ""}</p></header>
     <section class="feld"><header><h2>Zusammensetzung</h2></header><ul class="balkenliste">${zus}</ul></section>
