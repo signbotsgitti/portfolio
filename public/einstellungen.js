@@ -226,7 +226,10 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
   const zeit = (ab, bis) => [!leer(ab) && leseMonat(ab) > jetzt ? `ab ${mon(ab)}` : "", vorbei(bis) ? `beendet ${mon(bis)}` : !leer(bis) && mon(bis) ? `bis ${mon(bis)}` : ""].filter(Boolean).join(", ");
   const laufend = (pfad, x, i) => ({ pfad: `${pfad}${T}${i}`, name: x.name, notiz: zeit(x.ab, x.bis), betrag: leseZahl(x.betrag), laeuft: laeuft(x.ab, x.bis), endet: vorbei(x.bis), person: x.person });
   const einmalige = (art) => liste(f.einmal).map((x, i) => [x, i]).filter(([x]) => x.art === art).map(([x, i]) => ({ pfad: `einmal${T}${i}`, name: x.name, notiz: [mon(x.am), liste(f.personen).length >= 2 ? personName(f, x.person) : ""].filter(Boolean).join(", "), betrag: leseZahl(x.betrag) }));
-  const teil = (id, titel, einleitung, inhalt) => `<div data-thema-inhalt="${id}"${id === thema ? "" : " hidden"}><h1 class="thema">${titel}</h1>${einleitung ? `<p class="klein oben">${einleitung}</p>` : ""}${inhalt}</div>`;
+  // Die feste Erklärung eines Themas steht hinter dem (i) neben der Überschrift; Antippen der Überschrift klappt sie auf
+  const teil = (id, titel, einleitung, inhalt) => `<div data-thema-inhalt="${id}"${id === thema ? "" : " hidden"}>${einleitung
+    ? `<details class="erklaerung"><summary><h1 class="thema">${titel}</h1><span class="i-knopf" title="Erklärung">${icon("i-info")}<span class="unsichtbar">Erklärung</span></span></summary><p class="klein oben">${einleitung}</p></details>`
+    : `<h1 class="thema">${titel}</h1>`}${inhalt}</div>`;
   const abschnitt = (titel, inhalt) => `<section class="feld"><header><h2>${titel}</h2></header>${inhalt}</section>`;
   const kasten = (inhalt) => `<div class="karte">${inhalt}</div>`; // lose Felder stehen wie die Einträge in einem Kästchen
 

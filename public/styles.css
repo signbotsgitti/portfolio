@@ -396,6 +396,13 @@ button { font: inherit; color: inherit; }
    Zeile darüber, Hinweise in einer Zeile darunter. Nichts hat eine feste Breite; alles darf schrumpfen. */
 .thema { font: 400 2.125rem/1.1 var(--serif); margin: 4px 0 10px; letter-spacing: -0.01em; }
 .thema::before { content: "Einstellungen"; display: block; margin-bottom: 2px; color: var(--messing); font: 500 0.8125rem/1.3 var(--sans); letter-spacing: 0; }
+details.erklaerung > summary { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; list-style: none; cursor: pointer; }
+details.erklaerung > summary::-webkit-details-marker { display: none; }
+details.erklaerung .thema { min-width: 0; }
+.i-knopf { flex: none; display: grid; place-items: center; width: 40px; height: 40px; margin: 0 -8px 6px 0; border-radius: 50%; color: var(--messing); }
+.i-knopf svg { width: 21px; height: 21px; }
+details.erklaerung[open] .i-knopf { background: var(--flaeche); color: var(--tinte); }
+details.erklaerung > .klein.oben { margin: -2px 0 14px; padding: 9px 11px; background: var(--flaeche); border-radius: 6px; color: var(--tinte-2); }
 .seite-einstellungen .feld { padding: 6px 0 8px; }
 .seite-einstellungen .feld > header { margin: 8px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--linie); }
 .seite-einstellungen .feld h2 { font: 400 1.25rem/1.25 var(--serif); color: var(--messing); }
