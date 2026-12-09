@@ -108,6 +108,7 @@ button { font: inherit; color: inherit; }
 .farbe { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--k, var(--neutral)); align-self: center; flex: none; }
 .farbe.schuld { --k: var(--neutral); }
 .farbe.gut { --k: var(--gut); } .farbe.achtung { --k: var(--achtung); } .farbe.schlecht { --k: var(--schlecht); }
+.farbe.gold { --k: var(--messing-hell); } .farbe.neutral { --k: var(--neutral); } .farbe.neutral-2 { --k: var(--neutral-2); } .farbe.hell { --k: var(--tinte); }
 
 /* ---------- Karten der Abteilungen ---------- */
 .seite > .feld, .seite > section.feld { background: var(--flaeche); border: 1px solid var(--linie); border-radius: var(--radius); padding: 16px 16px 18px; margin: 0 0 14px; }
@@ -389,6 +390,9 @@ button { font: inherit; color: inherit; }
 .stufen .betrag { text-align: right; font: 400 1.125rem/1.2 var(--serif); white-space: nowrap; }
 .stufen .betrag .unter { font: 400 0.6875rem var(--sans); }
 .stufen .betrag.plus { color: var(--gut); }
+.stufe-werte { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; color: var(--tinte-2); font-size: 0.75rem; }
+.stufe-werte > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.stufe-werte .farbe { width: 8px; height: 8px; }
 
 /* ---------- Einstellungen ----------
    Raster: Alles sitzt auf vier gleich breiten Spalten mit 8 px Abstand. Ein Feld nimmt eine bis vier davon (b1 bis b4);
@@ -434,15 +438,15 @@ p.bez { margin: 2px 0 6px; color: var(--tinte); font-weight: 500; }
 .eingabe.ein {
   display: block; width: 100%; min-width: 0; max-width: 100%; height: 40px; margin: 0; padding: 0 10px;
   border: 1px solid var(--feld-rand); border-radius: 6px; background-color: var(--feld); color: var(--tinte);
-  font: 400 0.9375rem/1.25 var(--sans); letter-spacing: 0; text-align: left; text-overflow: ellipsis;
+  font: 400 1rem/1.25 var(--sans); letter-spacing: 0; text-align: left; text-overflow: ellipsis; /* 16 px: darunter vergrößert Safari beim Antippen die Seite */
 }
 .eingabe.ein:focus { border-color: var(--messing); outline: none; box-shadow: 0 0 0 1px var(--messing); }
 .eingabe.ein::placeholder { color: var(--tinte-2); opacity: 0.6; }
 .b1 > .eingabe.ein[inputmode="decimal"], .b2 > .eingabe.ein[inputmode="decimal"] { text-align: right; }
 select.eingabe.ein {
-  -webkit-appearance: none; appearance: none; padding-right: 22px; overflow: hidden; white-space: nowrap; cursor: pointer;
+  -webkit-appearance: none; appearance: none; padding-left: 6px; padding-right: 14px; overflow: hidden; white-space: nowrap; cursor: pointer;
   background-image: linear-gradient(45deg, transparent 50%, var(--tinte-2) 50%), linear-gradient(135deg, var(--tinte-2) 50%, transparent 50%);
-  background-position: right 12px center, right 8px center; background-size: 4px 4px; background-repeat: no-repeat;
+  background-position: right 8px center, right 4px center; background-size: 4px 4px; background-repeat: no-repeat;
 }
 select.eingabe.ein.leer { color: var(--tinte-2); }
 select.eingabe.ein option { color: var(--tinte); background: var(--feld); }
@@ -485,7 +489,7 @@ select.eingabe.ein option { color: var(--tinte); background: var(--feld); }
 .ug[aria-expanded="true"] .uz-pfeil { transform: rotate(90deg); }
 .ug.us { cursor: default; border-top: 1px solid var(--messing); }
 .ug-inhalt { padding-left: 12px; border-left: 1px solid var(--linie); margin-bottom: 8px; }
-.einfuege-text { display: block; width: 100%; min-height: 7.5rem; margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--feld-rand); border-radius: 6px; background: var(--feld); color: var(--tinte); font: 400 0.9375rem/1.35 ui-monospace, Menlo, Consolas, monospace; resize: vertical; }
+.einfuege-text { display: block; width: 100%; min-height: 7.5rem; margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--feld-rand); border-radius: 6px; background: var(--feld); color: var(--tinte); font: 400 1rem/1.35 ui-monospace, Menlo, Consolas, monospace; resize: vertical; }
 .karte.einfuegen { margin-top: 10px; }
 .rendite { margin-bottom: 10px; padding: 8px 12px; background: var(--ergebnis); border-left: 2px solid var(--messing); border-radius: 0 6px 6px 0; }
 .rendite .rz { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 0; padding: 5px 0; border-top: 1px solid var(--linie); font: 400 0.875rem/1.3 var(--sans); }
@@ -534,8 +538,8 @@ select.eingabe.ein option { color: var(--tinte); background: var(--feld); }
 .kacheln button[aria-current="true"][data-status]::after { box-shadow: 0 0 0 1.5px var(--auf-messing); }
 .kacheln { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .kacheln button {
-  min-width: 0; height: 36px; padding: 0 2px; border: 1px solid var(--feld-rand); border-radius: 6px; background: none; color: var(--tinte);
-  font: 500 clamp(0.6875rem, 3.07vw, 0.75rem)/1.1 var(--sans); text-align: center; overflow: hidden; cursor: pointer;
+  min-width: 0; height: 36px; padding: 0; border: 1px solid var(--feld-rand); border-radius: 6px; background: none; color: var(--tinte);
+  font: 500 clamp(0.625rem, 2.9vw, 0.75rem)/1.1 var(--sans); letter-spacing: -0.01em; text-align: center; overflow: hidden; cursor: pointer;
 }
 .kacheln button.breit { grid-column: span 2; }
 .kacheln [aria-current="true"] { background: var(--messing); border-color: var(--messing); color: var(--auf-messing); font-weight: 600; }
@@ -547,12 +551,14 @@ html:has(body.mit-unten) { scroll-padding-bottom: calc(var(--unten-h, 250px) + 1
 @media (min-width: 40rem) {
   .unten { left: 50%; right: auto; transform: translateX(-50%); width: 34rem; border: 1px solid var(--linie); border-bottom: 0; border-radius: 10px 10px 0 0; padding-left: 16px; padding-right: 16px; }
 }
-@media (max-width: 23.4rem) { /* sehr schmale Schirme: weniger Rand, damit das Jahr in einer Viertelspalte lesbar bleibt */
+@media (max-width: 24rem) { /* sehr schmale Schirme: weniger Rand, damit das Jahr in einer Viertelspalte lesbar bleibt */
   body.mit-unten #app { padding-left: 12px; padding-right: 12px; }
   .unten { padding-left: 12px; padding-right: 12px; }
   .seite-einstellungen .karte { padding-left: 8px; padding-right: 8px; }
   .seite-einstellungen .eingabe.ein { padding-left: 6px; padding-right: 6px; }
-  .seite-einstellungen select.eingabe.ein { padding-left: 5px; padding-right: 15px; background-position: right 8px center, right 4px center; }
+  .seite-einstellungen .posten { padding-left: 6px; padding-right: 6px; }
+  .seite-einstellungen select.eingabe.ein { padding-left: 4px; padding-right: 4px; background-image: none; } /* ohne Pfeil, damit „Monat“ in die Viertelspalte passt */
+  .bez { font-size: 0.6875rem; letter-spacing: -0.005em; }
   .k-kopf .x { margin-right: -8px; }
 }
 @media (max-height: 560px) and (min-width: 30rem) { /* Handy quer: alle zehn Kacheln in einer Reihe über die ganze Breite, damit oben Platz bleibt */
