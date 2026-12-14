@@ -8,7 +8,7 @@
 // Die Felder bleiben beim Tippen unangetastet; gelesen wird immer das ganze Formular (leseForm).
 import { KLASSEN, ZIEL_KLASSEN, quellKlassen, anschlussVon, folgeRest, monatNr } from "./lib/rechnung.js";
 import { RENDITE_FELDER, EMPFEHLUNG, MAX_ZIELE, schluesselDepot, schluesselKonto, zeigeProzent, leseZahl, leseMonat, zeigeMonat, alterIn } from "./lib/plan.js";
-import { eur } from "./lib/stand.js";
+import { eur, zahl, monat as monatKurz, datum as tagText, zeitpunkt } from "./lib/stand.js";
 import { vertragsRenditen } from "./lib/vertrag.js";
 import { SCHWANKUNG } from "./lib/zufall.js";
 import { esc, icon, KURZ } from "./ansichten.js";
@@ -156,6 +156,31 @@ function htmlEinnahme(pfad, e, i, f, art, mieteWahl = null) {
  * Übersicht unter „Ziele“: je Zeitpunkt, was an Einnahmen fließt, was fix abgeht, was zum Leben eingetragen ist und was
  * daraus aus dem Vermögen entnommen wird. r: Ergebnis der Rechnung mit den Eingaben; null, solange eine Eingabe nicht stimmt.
  */
+/** Ergebnis von „Entnahmen prüfen“ (lib/bankhub.js entnahmeWege). Namen fremder Empfänger stehen nur hier auf dem Gerät. */
+export function htmlPruefung(e) {
+  // „Bank …1234“ nicht umbrechen: festes Leerzeichen davor, Wortverbinder nach den Auslassungspunkten
+  const fest = (t) => esc(String(t ?? "")).replace(/ …(\d{4})\b/g, "\u00a0…\u2060$1");
+  if (!e.zaehlung.buchungen) return `<p class="ergebnis">${e.jahr}: keine Entnahmen aus den gewählten Konten.</p>`;
+  const h = e.hauptweg, weg = h ? `von ${h.vonText} an ${h.anText}` : "";
+  const satz = !h ? `Alle ${eur(e.summe.abfluss)} Entnahmen ${e.jahr} gingen an fremde Empfänger, keine an ein eigenes Konto.`
+    : e.summe.andere === 0 ? `Alle Entnahmen ${e.jahr}, zusammen ${eur(e.summe.abfluss)}, gingen ${weg}.`
+    : `Von ${eur(e.summe.abfluss)} Entnahmen ${e.jahr} gingen ${eur(e.summe.weg)} ${weg}. ${eur(e.summe.andere)} in ${e.andere.length} ${e.andere.length === 1 ? "Buchung nahm" : "Buchungen nahmen"} einen anderen Weg.`;
+  const monate = e.monate.map((m) => `<tr><td>${monatKurz(m.monat)}</td><td class="r">${zahl(m.bisher)}</td><td class="r">${zahl(m.abfluss)}</td><td class="r">${m.andere ? zahl(m.andere) : "–"}</td></tr>`).join("");
+  const wege = e.wege.map((w) => `<tr><td>${fest(w.vonText)} an ${fest(w.anText)}<span class="unter">${w.anzahl} ${w.anzahl === 1 ? "Buchung" : "Buchungen"}</span></td><td class="r">${zahl(w.summe)}</td></tr>`).join("");
+  const MAX = 60, andere = e.andere.slice(0, MAX).map((a) => `<tr><td>${tagText(a.tag)}<span class="unter">${fest(a.vonText)} an ${fest(a.anText)}</span></td><td class="r">${zahl(a.betrag)}</td></tr>`).join("");
+  const nicht = [e.zaehlung.umbuchungen ? `${e.zaehlung.umbuchungen} ${e.zaehlung.umbuchungen === 1 ? "Überweisung" : "Überweisungen"} zwischen den gewählten Konten` : "",
+    e.zaehlung.wertpapiere ? `${e.zaehlung.wertpapiere} ${e.zaehlung.wertpapiere === 1 ? "Wertpapiergeschäft" : "Wertpapiergeschäfte"}` : ""].filter(Boolean).join(" und ");
+  return `<p class="ergebnis">${fest(satz)}${h?.vorgeschlagen ? " Der Weg ist der häufigste; oben lässt er sich festlegen." : ""}</p>
+    <h3>Je Monat in €</h3>
+    <table class="tab eng"><thead><tr><th>Monat</th><th class="r">Surface</th><th class="r">Bank-Hub</th><th class="r">anders</th></tr></thead><tbody>${monate}</tbody>
+      <tfoot><tr class="summe"><td>Zusammen</td><td class="r">${zahl(e.summe.bisher)}</td><td class="r">${zahl(e.summe.abfluss)}</td><td class="r">${e.summe.andere ? zahl(e.summe.andere) : "–"}</td></tr></tfoot></table>
+    <p class="klein">„Surface“: was das Programm auf dem Surface bisher als Entnahme zählt. „Bank-Hub“: was die gewählten Konten verlassen hat. „Anders“: davon nicht auf dem Weg oben.</p>
+    <h3>Wege in €</h3>
+    <table class="tab eng"><tbody>${wege}</tbody></table>
+    ${andere ? `<h3>Anderer Weg, einzeln in €</h3><table class="tab eng"><tbody>${andere}</tbody></table>${e.andere.length > MAX ? `<p class="klein">Und ${e.andere.length - MAX} weitere.</p>` : ""}` : ""}
+    ${nicht || e.zaehlung.ohneIban ? `<p class="klein">${[nicht ? `Nicht gezählt: ${nicht}.` : "", e.zaehlung.ohneIban ? `Bei ${e.zaehlung.ohneIban} ${e.zaehlung.ohneIban === 1 ? "Abfluss fehlt" : "Abflüssen fehlt"} die IBAN der Gegenseite (bei manchen Banken häufig); sie stehen als fremde Empfänger.` : ""].filter(Boolean).join(" ")}</p>` : ""}`;
+}
+
 export function htmlZielUebersicht(r) {
   if (!r) return hin("Die Übersicht erscheint wieder, sobald die Meldung unten behoben ist.");
   const n = (x) => ganz.format(Math.round(x));
@@ -360,9 +385,42 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
   const titel = new Map();
   for (const d of stand.depots ?? []) for (const pos of d.positionen ?? []) if (!titel.has(pos.isin)) titel.set(pos.isin, pos.name);
   const papiere = [...titel].map(([isin, name]) => `<label class="zeile mitte"><span class="b2 textzelle"><span>${esc(name)}</span><span class="hin">${esc(isin)}</span></span><span class="f b2">${wahl(`klassen${T}${isin}`, f.klassen[isin] ?? KLASSEN[0], KLASSEN_WAHL, `Assetklasse für ${name}`)}</span></label>`).join("");
-  const namen = [...(stand.depots ?? []).map((d) => [schluesselDepot(d), d.name, "Depot"]), ...(stand.konten ?? []).map((k) => [schluesselKonto(k), k.name, [k.bank, k.nr].filter(Boolean).join(", ")])]
+  // Konten aus dem Bank-Hub: Schalter „zählt zum Vermögen“; ohne eigene Wahl gilt die Vorbelegung (Konten, die Tragweite schon kennt)
+  const hub = info.hub ?? {}, bh = f.bankhub ?? {}, hubListe = hub.konten ?? [];
+  const merke = (felder) => felder.map(([pfad, wert]) => verdeckt(pfad, wert)).join(""); // ohne geladenen Hub bleibt die gespeicherte Wahl erhalten
+  const hubGemerkt = merke([[`bankhub${T}eigen`, bh.eigen ?? ""], ...Object.entries(bh.konten ?? {}).map(([id, v]) => [`bankhub${T}konten${T}${id}`, v])]);
+  let hubTeil, pruefTeil;
+  if (!hubListe.length) {
+    const text = hub.fehler ?? (hub.eingerichtet === false ? "Der Bank-Hub ist noch nicht eingerichtet." : "Die Konten aus dem Bank-Hub werden geladen …");
+    hubTeil = abschnitt("Bank-Hub", `<p class="klein">${esc(text)}</p>${hubGemerkt}`);
+    pruefTeil = merke([[`bankhub${T}von`, bh.von ?? ""], [`bankhub${T}an`, bh.an ?? ""]]);
+  } else {
+    const vor = new Set(hub.vorschlag ?? []), zu = hub.zuordnung ?? new Map();
+    const wert = (id) => (bh.eigen === "ja" ? bh.konten?.[id] ?? "nein" : vor.has(id) ? "ja" : "nein");
+    const zeilen = hubListe.map((h) => {
+      const m = zu.get(h.id) ?? {}, name = f.namen?.[schluesselKonto(h)] || m.konto?.name || h.name;
+      const herkunft = m.konto ? "bisher vom Surface" : m.mehrdeutig ? "Endziffern doppelt, zählt zusätzlich" : "neu";
+      const zusatz = [h.bank, h.nr, h.saldo !== null ? eur(h.saldo) : "", herkunft].filter(Boolean).join(", ");
+      return `<label class="zeile mitte"><span class="b2 textzelle"><span>${esc(name)}</span><span class="hin">${esc(zusatz)}</span></span><span class="f b2">${wahl(`bankhub${T}konten${T}${h.id}`, wert(h.id), [["ja", "zählt mit"], ["nein", "zählt nicht"]], `${name}: zählt zum Vermögen`)}</span></label>`;
+    }).join("");
+    const neuester = hubListe.map((h) => h.saldoDatum).filter(Boolean).sort().pop(), gueltig = hubListe.map((h) => h.gueltigBis).filter(Boolean).sort()[0];
+    const stand_ = [neuester ? `Kontostände vom ${zeitpunkt(neuester.replace(" ", "T"))}` : "", gueltig ? `Freigaben gültig bis ${tagText(gueltig)}` : ""].filter(Boolean).join(". ");
+    hubTeil = abschnitt("Bank-Hub", `${hub.fehler ? `<p class="hinweis">${esc(hub.fehler)} Es gelten die zuletzt geladenen Konten.</p>` : ""}${stand_ ? `<p class="klein">${esc(stand_)}.</p>` : ""}
+      ${kasten(`${verdeckt(`bankhub${T}eigen`, bh.eigen ?? "")}${zeilen}`)}
+      ${hin("Gewählte Konten zählen zum Vermögen. Ihr Kontostand kommt aus dem Bank-Hub, wenn er neuer ist als der vom Surface. Depots und Konten ohne Freigabe im Bank-Hub kommen weiter vom Surface.")}`);
+    const kontoWahl = [["", "häufigster Weg"], ...hubListe.map((h) => [h.id, `${h.bank} ${h.nr}`])];
+    pruefTeil = abschnitt("Entnahmen prüfen", `${hin("Woher die Entnahmen dieses Jahres kommen und wohin sie gehen. Die Umsätze werden nur auf diesem Gerät gelesen und nicht gespeichert.")}
+      ${kasten(`${zeile(zelle(4, "Entnahmen kommen von", wahl(`bankhub${T}von`, bh.von ?? "", kontoWahl, "Konto, von dem die Entnahmen kommen")))}
+        ${zeile(zelle(4, "und gehen an", wahl(`bankhub${T}an`, bh.an ?? "", kontoWahl, "Konto, auf das die Entnahmen gehen")))}
+        <button class="knopf zweit schmal" type="button" data-akt="entnahmen-pruefen">Umsätze ${jahrHeute} prüfen</button>`)}
+      <div data-pruefung aria-live="polite"></div>`);
+  }
+  // Eigene Namen: alle Konten vom Surface und alle neuen aus dem Bank-Hub, gewählt oder nicht (damit kein Name verloren geht)
+  const bekannteNr = new Set((stand.konten ?? []).map((k) => k.nr));
+  const alleKonten = [...(stand.konten ?? []), ...hubListe.filter((h) => !bekannteNr.has(h.nr))];
+  const namen = [...(stand.depots ?? []).map((d) => [schluesselDepot(d), d.name, "Depot"]), ...alleKonten.map((k) => [schluesselKonto(k), k.name, [k.bank, k.nr].filter(Boolean).join(", ")])]
     .map(([key, name, zusatz]) => `<label class="zeile mitte"><span class="b2 textzelle"><span>${esc(name)}</span><span class="hin">${esc(zusatz)}</span></span><span class="f b2">${eingabe(`namen${T}${key}`, f.namen[key], { ph: "eigener Name", name: `Eigener Name für ${name}` })}</span></label>`).join("");
-  const konten = `${abschnitt("Eigene Namen", kasten(namen))}${papiere ? abschnitt("Assetklasse je Wertpapier", kasten(papiere)) : ""}`;
+  const konten = `${hubTeil}${pruefTeil}${abschnitt("Eigene Namen", kasten(namen))}${papiere ? abschnitt("Assetklasse je Wertpapier", kasten(papiere)) : ""}`;
 
   // ---- Sonstige Werte
   const wertKarten = liste(f.werte).map((w, i) => {
@@ -416,7 +474,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
     ${teil("versicherungen", "Versicherungen", offenThema === "versicherungen" ? "" : "Beiträge im Monat, und was ein Vertrag später auszahlt oder als Rente bringt. Antippen zeigt die Einträge.", versicherungen)}
     ${teil("immobilien", "Immobilien", offenThema === "immobilien" ? "Beim Verkauf endet die Miete, die Kredite werden aus dem Erlös getilgt." : "Wert, Mieteinnahme und Darlehen je Immobilie. Antippen öffnet die Eingabe.", immobilien)}
     ${teil("renten", "Renten", offenThema === "renten" ? "" : "Netto im Monat, auch was erst später beginnt. Renten aus Versicherungen stehen mit dabei und werden dort geändert. Antippen zeigt die Einträge.", renten)}
-    ${teil("konten", "Banken", "Konten und Depots, wie sie von den Banken abgerufen werden.", konten)}
+    ${teil("konten", "Banken", "Konten und Depots. Kontostände kommen täglich aus dem Bank-Hub, Depots und Konten ohne Freigabe dort vom Surface.", konten)}
     ${teil("werte", "Sonstige Werte", offenThema === "werte" ? "" : "Werte außerhalb von Konten, Depots und Immobilien, und Kredite ohne Immobilie. Antippen zeigt die Einträge.", werte)}
     ${teil("annahmen", "Annahmen", "", annahmen)}
     ${teil("ziele", "Ziele", "", ziele)}

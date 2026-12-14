@@ -12,7 +12,7 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 2.1 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 2.2 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Banken (Konten und Depots)
@@ -57,6 +57,12 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
   - **Plan über die Zeit:** Werte und Restschulden tragen ihren Stichtag und werden bis heute fortgeschrieben. Was im
     Plan vorbei ist, zählt nicht mehr (und wird gemeldet). Beim Speichern hält die App fest, was der Plan vorhersagt;
     „Plan gegen Ist“ vergleicht später das Vermögen mit dem Startplan.
+  - **Bank-Hub:** Kontostände kommen täglich aus dem [Bank-Hub](https://github.com/signbotsgitti/bankhub) (gleiche
+    Datenbank, gleiches Kennwort; geladen über sein Modul `anbindung-v1.js`). Zugeordnet wird über die letzten vier
+    Ziffern; unter „Banken“ hat jedes Hub-Konto einen Schalter „zählt mit“ (vorbelegt: die Konten, die das Surface schon
+    liefert). Ein Kontostand aus dem Hub gilt, wenn er neuer ist. Depots und Konten ohne Freigabe im Hub kommen weiter
+    vom Surface, ebenso vorerst die gezählten Entnahmen. „Entnahmen prüfen“ zeigt für das laufende Jahr, von welchem
+    Konto die Entnahmen auf welches gehen, je Monat neben dem, was das Surface zählt (`public/lib/bankhub.js`).
   - Pläne der Fassungen bis 0.8 (Alter statt Monat und Jahr) werden beim Laden umgerechnet (`alsV2` in
     `public/lib/rechnung.js`). Im Fach `plan` liegt neben dem Plan ein Abbild in der alten Form für das Programm auf
     dem Rechner.
@@ -72,7 +78,12 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 Der Datenstand enthält Salden, Depotpositionen, Wertverlauf, Entnahmen als Tagessummen und den Plan. Nicht enthalten:
 IBANs, volle Kontonummern (nur die letzten vier Ziffern), einzelne Buchungen mit Empfänger oder Text.
 
-Im Repository stehen nur Projekt-URL und öffentlicher Schlüssel von Supabase (`public/config.js`).
+Die Daten des Bank-Hubs (mit IBANs, Empfängern und Buchungstexten) entschlüsselt die App im Browser und hält sie nur
+im Speicher; die Umsätze für „Entnahmen prüfen“ nur, solange die Einstellungen offen sind. Gespeichert wird davon
+nichts; im Plan stehen nur die Kennungen der gewählten Hub-Konten (Hashwerte der Bank) und der festgelegte Weg.
+
+Im Repository stehen nur Projekt-URL und öffentlicher Schlüssel von Supabase (`public/config.js`). Die Testdaten des
+Bank-Hubs (`test/_bankhub-muster.mjs`) sind erfunden.
 
 **Zu wissen:** Alle Seiten unter derselben Adresse (`<name>.github.io`) teilen sich im Browser einen Speicher. Die auf
 dem iPhone installierte App hat ihren eigenen. Wer die App im Browser nutzt, sollte dort keinen fremden Seiten
@@ -99,6 +110,7 @@ Rechner die Datei `app-zugang.properties` löschen und das Programm starten.
 npm install
 npm test        # Verschlüsselung, Rechnung, Plan, Erfolgsquote, Vorschläge, Datenbank-Funktionen (PGlite)
 npm run dev     # Dev-Server: App + Datenbank-Funktionen lokal, Daten nur im Speicher
+DEV_BANKHUB=test/_bankhub-muster.mjs npm run dev   # dazu ein Bank-Hub mit erfundenen Konten
 ```
 
 - `public/lib/crypto.js` – Schlüsselableitung und AES-GCM; dieselbe Rechnung steckt im Programm auf dem Rechner (Java).
@@ -110,6 +122,8 @@ npm run dev     # Dev-Server: App + Datenbank-Funktionen lokal, Daten nur im Spe
 - `public/lib/stand.js` – Aufbereitung für die Anzeige, Zahlenformate (rein, getestet).
 - `public/lib/plan.js` – der Plan: Formular lesen und prüfen, Umstellung alter Pläne, Ablage im Fach `plan`,
   Planstände (rein, getestet). Bankdaten liegen im Fach `stand`.
+- `public/lib/bankhub.js` – Bank-Hub: Konten zuordnen, Kontostände übernehmen, Weg der Entnahmen (rein, getestet in
+  `test/bankhub.test.mjs`).
 - `public/lib/vertrag.js` – Renditen eines Versicherungsvertrags (bisher und künftig) aus Rückkaufswert, Beiträgen, Auszahlung oder Rente (rein, getestet).
 - `public/lib/zufall.js` – Erfolgsquote und Was-wäre-wenn: Zufallsgenerator, Verläufe, Perzentile (rein, getestet).
 - `public/lib/optimierung.js` – Wege, eine Lücke zu schließen, und Vorschläge (rein, getestet).

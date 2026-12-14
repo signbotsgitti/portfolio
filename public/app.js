@@ -6,9 +6,10 @@ import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encr
 import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, eur, fehlbetrag, monatJahr as monatText } from "./lib/stand.js";
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
-import { htmlEinstellungen, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
+import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege } from "./lib/bankhub.js";
+import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -25,6 +26,7 @@ const S = {
   phase: "start",   // start | gesperrt | bereit | leer
   keys: null,       // { aes, token }
   stand: null, rev: 0, updatedAt: null,   // Bankdaten vom Surface
+  hub: null,                              // Konten aus dem Bank-Hub: { eingerichtet, konten, stand, fehler } (ohne IBANs, nur im Speicher)
   plan: null, planRev: 0,                 // Einstellungen der App (null: noch keine, dann gilt der Plan im Stand)
   planAlt: false,                         // der Plan ist beim Laden umgerechnet und noch nicht neu gespeichert: "v08" (frühere Fassung) | "bedarf" (feste Ausgaben aus dem Betrag gelöst) | false
   wirk: null,                             // Stand mit angewendeten Einstellungen; damit wird gerechnet und angezeigt
@@ -83,7 +85,10 @@ function fehlertext(err) {
 // ---------- Datenstand und Einstellungen ----------
 /** Der Tag, ab dem gerechnet wird: der Stand der Bankdaten (ohne Datenstand der heutige Tag). */
 const planTag = () => String(S.stand?.heute ?? heute()).slice(0, 10);
-function setzeWirk() { S.wirk = S.stand && !pruefe(S.stand) ? wirksam(S.stand, S.plan) : S.stand; }
+/** Gewählte Konten des Bank-Hubs und der Datenstand mit ihren Kontoständen (für einen Plan, auch den im Formular). */
+const hubAuswahl = (plan) => auswahlVon(plan, S.hub?.konten, S.stand?.konten);
+const mitHub = (plan) => (S.stand && !pruefe(S.stand) ? mitBankhub(S.stand, S.hub?.konten, hubAuswahl(plan)) : S.stand);
+function setzeWirk() { S.wirk = S.stand && !pruefe(S.stand) ? wirksam(mitHub(S.plan), S.plan) : S.stand; }
 
 /** Entschlüsselt eine Zeile {rev, updated_at, data} des Fachs „stand“ und übernimmt sie. */
 async function uebernimmStand(row, speichern) {
@@ -130,7 +135,7 @@ async function holePlan() {
 let laufend = null; // laufendes Neuladen; weitere Aufrufe warten auf dasselbe Ergebnis
 function aktualisiere(manuell = false) {
   if (!S.keys) return Promise.resolve();
-  laufend ??= lade(manuell).finally(() => { laufend = null; });
+  laufend ??= lade(manuell).finally(() => { laufend = null; ladeHub(); });
   return laufend;
 }
 async function lade(manuell) {
@@ -152,9 +157,71 @@ async function lade(manuell) {
   if (S.tab === "einstellungen" && S.form && ungespeichert()) aktualisiereAktion(); else render();
 }
 
+// ---------- Bank-Hub ----------
+// Konten und Kontostände kommen täglich aus dem Bank-Hub (gleiche Datenbank, gleiches Kennwort) über sein Modul. Was es
+// liefert, enthält IBANs, Empfänger und Buchungstexte: Das bleibt im Speicher; abgelegt wird nichts davon.
+let hubModul = null, hubLaeuft = null;
+let pruefung = null; // { daten, jahr } für „Entnahmen prüfen“, nur solange die Einstellungen offen sind
+async function hubLaden(seit, fortschritt = null) {
+  hubModul ??= await import(HUB_MODUL);
+  return hubModul.bankhubLaden({ token: S.keys.token, aes: S.keys.aes, seit, fortschritt });
+}
+function hubFehler(err) {
+  if (err?.code === "PT401" || err?.status === 401 || err?.status === 403) return "Der Bank-Hub ist mit einem anderen Kennwort eingerichtet.";
+  if (err?.name === "OperationError") return "Die Daten des Bank-Hubs lassen sich mit diesem Kennwort nicht lesen.";
+  return "Der Bank-Hub ist gerade nicht erreichbar.";
+}
+/** Konten und Kontostände holen (ohne die Umsätze der Vergangenheit); danach neu rechnen. */
+function ladeHub() {
+  if (!S.keys) return Promise.resolve();
+  hubLaeuft ??= (async () => {
+    const keys = S.keys;
+    try {
+      const d = await hubLaden(heute());
+      if (S.keys !== keys) return;
+      S.hub = { eingerichtet: d.eingerichtet, konten: hubKonten(d), stand: d.stand, fehler: null };
+    } catch (err) {
+      if (S.keys !== keys) return;
+      S.hub = { ...(S.hub ?? { konten: [] }), fehler: hubFehler(err) };
+    }
+    setzeWirk();
+    if (S.tab === "einstellungen" && S.form && ungespeichert()) aktualisiereAktion(); else render();
+  })().finally(() => { hubLaeuft = null; });
+  return hubLaeuft;
+}
+function hubInfo() {
+  const st = S.stand?.konten ?? [];
+  return { ...(S.hub ?? {}), zuordnung: zuordnen(S.hub?.konten, st), vorschlag: vorschlag(S.hub?.konten, st) };
+}
+/** Plan, wie er gerade im Formular steht (sonst der gespeicherte). */
+const planJetzt = () => (S.form ? planAusForm(S.form, planTag(), basisPlan()).plan : basisPlan());
+async function pruefeEntnahmen() {
+  const ziel = $("[data-pruefung]");
+  if (!ziel || !S.keys) return;
+  const jahr = Number(heute().slice(0, 4));
+  ziel.innerHTML = `<p class="klein" data-fortschritt>Umsätze ${jahr} werden geladen …</p>`;
+  try {
+    const daten = await hubLaden(`${jahr}-01-01`, (n, gesamt) => { const p = $("[data-fortschritt]"); if (p) p.textContent = `Umsätze werden gelesen: ${n} von ${gesamt}`; });
+    if (S.tab !== "einstellungen") return;
+    pruefung = { daten, jahr };
+    zeigePruefung();
+  } catch (err) {
+    const z = $("[data-pruefung]");
+    if (z) z.innerHTML = `<p class="hinweis">${esc(hubFehler(err))}</p>`;
+  }
+}
+function zeigePruefung() {
+  const ziel = $("[data-pruefung]");
+  if (!ziel || !pruefung) return;
+  const plan = planJetzt();
+  ziel.innerHTML = htmlPruefung(entnahmeWege(pruefung.daten, { auswahl: hubAuswahl(plan), von: plan?.bankhub?.von, an: plan?.bankhub?.an,
+    jahr: pruefung.jahr, heute: heute(), tage: S.stand?.tage ?? [] }));
+}
+
 function abmelden(text = null) {
   LS.del("key"); LS.del("stand"); LS.del("plan");
-  Object.assign(S, { keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
+  pruefung = null;
+  Object.assign(S, { hub: null, keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
   if (S.tab === "einstellungen") S.tab = S.vorher;
   schliesseBlatt();
   render();
@@ -185,6 +252,7 @@ async function entsperren(form) {
     if (r.data) await uebernimmStand(r, true); else S.phase = "leer";
     try { await holePlan(); } catch (err) { if (!istNetzfehler(err)) S.meldung = fehlertext(err); }
     render();
+    ladeHub();
   } catch (err) {
     S.keys = null;
     meldung.textContent = fehlertext(err);
@@ -209,7 +277,7 @@ function aktualisiereAktion() {
   const dirty = fehler.length > 0 || !gleich(plan, basisPlan()) || S.form.startNeu === "ja";
   vw.disabled = !dirty; sp.disabled = (!dirty && !S.planAlt) || fehler.length > 0; // ein umgerechneter Plan lässt sich auch unverändert speichern
   wirkung.classList.toggle("fehler", fehler.length > 0);
-  const r = fehler.length ? null : ergebnis(wirksam(S.stand, plan));
+  const r = fehler.length ? null : ergebnis(wirksam(mitHub(plan), plan));
   wirkung.classList.toggle("achtung", !!r && !!(r.aufgebrauchtAb || r.lueckeAb)); // Lücke oder aufgebraucht: in Orange
   if (fehler.length) wirkung.textContent = fehler[0] + (fehler.length > 1 ? ` (und ${fehler.length - 1} weitere)` : "");
   else wirkung.textContent = (dirty ? "Noch nicht gespeichert. " : "")
@@ -329,12 +397,14 @@ function render() {
     const mitForm = brauchbar && S.form;
     document.body.classList.toggle("mit-leiste", Boolean(brauchbar && !mitForm));
     document.body.classList.toggle("mit-unten", Boolean(mitForm));
-    app.innerHTML = htmlKopf() + `<main class="seite seite-einstellungen">${htmlEinstellungen(mitForm ? S.stand : null, S.form, geraetInfo(), S.thema, S.offen, S.auf)}</main>`
+    app.innerHTML = htmlKopf() + `<main class="seite seite-einstellungen">${htmlEinstellungen(mitForm ? S.stand : null, S.form, { ...geraetInfo(), hub: hubInfo() }, S.thema, S.offen, S.auf)}</main>`
       + (mitForm ? htmlUnten(S.thema, true) : brauchbar ? htmlLeiste() : "");
     aktualisiereAktion();
+    zeigePruefung();
     beobachteUnten();
     return;
   }
+  pruefung = null; // die gelesenen Umsätze nicht länger als nötig im Speicher halten
   if (!brauchbar) { app.innerHTML = htmlKopf() + (fehler ? `<p class="hinweis fehler">${esc(fehler)}</p>` : htmlLeer()); return; }
   const t = heute(), st = S.wirk;
   starteZufall();
@@ -462,8 +532,10 @@ function beiEingabe(e) {
     if (z) z.textContent = `${normalizeKennwort(e.target.value).length} von ${KENNWORT_LEN} Zeichen`;
   } else if (e.target.closest?.('[data-form="einstellungen"]')) {
     if (e.type === "change") zeigeAbhaengiges($("#app"), e.target); // Auswahl gewechselt: abhängige Felder ein- oder ausblenden
+    if (e.target.matches?.('[data-f^="bankhub|konten|"]')) { const eigen = $('[data-f="bankhub|eigen"]'); if (eigen) eigen.value = "ja"; } // eigene Wahl statt Vorbelegung
     S.form = leseForm($("#app"));
     aktualisiereAktion();
+    if (e.target.matches?.('[data-f^="bankhub|"]')) zeigePruefung();
   }
 }
 document.addEventListener("input", beiEingabe);
@@ -566,6 +638,10 @@ document.addEventListener("click", async (e) => {
   else if (akt === "blatt-zu") schliesseBlatt();
   else if (akt === "abmelden") frageAbmelden();
   else if (akt === "abmelden-ja") abmelden();
+  else if (akt === "entnahmen-pruefen") {
+    setBeschaeftigt(true);
+    try { await pruefeEntnahmen(); } finally { setBeschaeftigt(false); }
+  }
   else if (akt === "aktualisieren") {
     setBeschaeftigt(true);
     try { await aktualisiere(true); } finally { setBeschaeftigt(false); }

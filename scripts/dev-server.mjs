@@ -36,6 +36,14 @@ createServer(async (req, res) => {
     console.log(`${req.method} ${url.pathname} ${status}`);
     return send(status, JSON.stringify(body));
   }
+  // Ersatz für das Modul des Bank-Hubs (liegt im Betrieb unter …github.io/bankhub/): DEV_BANKHUB=<Datei> liefert sie,
+  // DEV_BANKHUB=404 spielt einen nicht erreichbaren Hub; ohne Angabe ist der Hub „noch nicht eingerichtet“.
+  if (url.pathname === "/bankhub/lib/anbindung-v1.js") {
+    const hub = process.env.DEV_BANKHUB;
+    if (hub === "404") return send(404, "not found", "text/plain");
+    if (hub) return send(200, readFileSync(hub), MIME[".js"]);
+    return send(200, 'export async function bankhubLaden() { return { schnittstelle: "bankhub-anbindung/1", stand: new Date().toISOString(), eingerichtet: false, freigaben: [], konten: [], umsaetze: [], uebersprungen: 0 }; }', MIME[".js"]);
+  }
   if (url.pathname === "/config.js") return send(200, 'export const SUPABASE_URL = ""; export const SUPABASE_ANON_KEY = "dev";', MIME[".js"]);
   let file = normalize(join(ROOT, decodeURIComponent(url.pathname)));
   if (!file.startsWith(ROOT)) return send(403, "forbidden", "text/plain");

@@ -318,6 +318,8 @@ export function formAusPlan(plan) {
     })),
     korrektur: { ab: zeigeTag(plan.korrektur?.ab), bis: zeigeTag(plan.korrektur?.bis), betrag: zeigeBetrag(plan.korrektur?.betrag) },
     klassen: { ...(plan.klassen ?? {}) }, namen: { ...(plan.namen ?? {}) }, startNeu: "",
+    bankhub: { eigen: Array.isArray(plan.bankhub?.konten) ? "ja" : "", konten: Object.fromEntries((plan.bankhub?.konten ?? []).map((id) => [id, "ja"])),
+      von: plan.bankhub?.von ?? "", an: plan.bankhub?.an ?? "" },
   };
 }
 
@@ -567,12 +569,18 @@ export function planAusForm(f, heute, alt = null) {
   for (const [isin, kl] of Object.entries(f.klassen ?? {})) if (KLASSEN.includes(kl) && kl !== KLASSEN[0]) klassen[isin] = kl;
   const namen = {};
   for (const [key, text] of Object.entries(f.namen ?? {})) if (!leer(text)) namen[key] = name(text);
+  // Bank-Hub: die gewählten Konten nur, wenn sie hier bewusst gesetzt wurden (sonst gilt die Vorbelegung); Weg der Entnahmen
+  const bh = f.bankhub ?? {};
+  const bhKonten = bh.eigen === "ja" ? Object.entries(bh.konten ?? {}).filter(([, v]) => v === "ja").map(([k]) => k).sort()
+    : Array.isArray(alt?.bankhub?.konten) ? alt.bankhub.konten : null;
+  const bankhub = bhKonten || bh.von || bh.an ? { konten: bhKonten, von: bh.von || null, an: bh.an || null } : null;
 
   const plan = {
     v: 2, ordnung: ORDNUNG, beginn: f.startNeu === "ja" ? jetzt : alt?.beginn ?? jetzt, personen, ende, reihenfolge: f.reihenfolge === "anteilig" ? "anteilig" : "konten_zuerst",
     renditeAllgemein, renditen, schwankungen, inflation, ueberbrueckung, steuer, lueckenOk: false,
     phasen: phasen.sort((a, b) => ((a.ab ?? "") < (b.ab ?? "") ? -1 : 1)), einnahmen, ausgaben, ausgabenImBedarf: false, einmal, schulden, werte,
     istRechnung: f.istRechnung === "netto" ? "netto" : "brutto", korrektur, klassen, namen, staende: f.startNeu === "ja" ? [] : alt?.staende ?? [],
+    ...(bankhub ? { bankhub } : {}),
   };
   return { plan, fehler };
 }
