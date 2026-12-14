@@ -120,9 +120,15 @@ test("Entnahmen aus dem Hub als Tagessummen: dieselbe Zählung wie die Prüfung"
   const d = hubDaten(), auswahl = [ID.a, ID.b, ID.c], opt = { auswahl, heute: HEUTE, surfaceNr: ["…0055"] };
   let h = hubTage(d, opt);
   const e = entnahmeWege(d, { ...opt, jahr: 2026 });
-  assert.deepEqual(h.zaehlung, { quelle: "bankhub", buchungen: 16, umbuchungen: 1, anSurface: 1, wertpapiere: 2, markiert: 0, dubletten: 0 }, "15 Abflüsse wie in der Prüfung, dazu ein Zufluss");
+  assert.deepEqual(h.zaehlung, { quelle: "bankhub", buchungen: 15, umbuchungen: 1, anSurface: 1, wertpapiere: 2, ertraege: 1, markiert: 0, dubletten: 0 }, "15 Abflüsse wie in der Prüfung; die Dividende ist Ertrag, kein Zufluss");
   nahe(h.tage.reduce((s, t) => s + t.raus, 0), e.summe.abfluss, "Abfluss wie in der Prüfung");
-  nahe(h.tage.reduce((s, t) => s + t.rein, 0), 200, "Zufluss von außen (Dividende)");
+  nahe(h.tage.reduce((s, t) => s + t.rein, 0), 0, "die Dividende zählt nicht als Zufluss von außen");
+  // ein Zufluss von außen ohne Ertrags-Stichwort zählt als „rein“; ein Verkauf mit Stückzinsen bleibt ein Wertpapiergeschäft
+  const mitZufluss = hubDaten(); const vorlage = mitZufluss.umsaetze.find((u) => u.verwendungszweck === "Dividende");
+  mitZufluss.umsaetze.push({ ...vorlage, id: "muster-geschenk", verwendungszweck: "Geschenk", betrag: "750.00" }, { ...vorlage, id: "muster-verkauf", gegenpartei: { name: "Muster Bank AG", iban: null }, verwendungszweck: "Wertpapierverkauf inkl. Stückzinsen", betrag: "9000.00" });
+  h = hubTage(mitZufluss, opt);
+  nahe(h.tage.reduce((s, t) => s + t.rein, 0), 750, "Geschenk zählt als Zufluss"); assert.deepEqual([h.zaehlung.ertraege, h.zaehlung.wertpapiere], [1, 3]);
+  h = hubTage(d, opt);
   assert.equal(h.tage[0].d, "2026-01-03", "ab der ersten Buchung der gewählten Konten"); assert.ok(h.tage.every((t, i) => i === 0 || t.d > h.tage[i - 1].d), "je Tag eine Zeile, sortiert");
   assert.ok(h.tage.every((t) => t.d <= HEUTE), "nichts nach heute"); ohneIban(h, "hubTage");
   for (const t of h.tage) assert.deepEqual(Object.keys(t), ["d", "raus", "rein"], "nur Tag und Summen, keine Einzelbuchungen");
@@ -141,7 +147,7 @@ test("Entnahmen aus dem Hub als Tagessummen: dieselbe Zählung wie die Prüfung"
   const mitVorjahr = hubDaten(); mitVorjahr.umsaetze.unshift({ ...mitVorjahr.umsaetze[0], id: "muster-vorjahr", buchungstag: "2025-12-15", valuta: "2025-12-15" });
   h = hubTage(mitVorjahr, opt);
   assert.deepEqual(h.tage[0], { d: "2026-01-01", raus: 0, rein: 0 }); nahe(h.tage.reduce((s, t) => s + t.raus, 0), e.summe.abfluss, "Vorjahr nicht gezählt");
-  assert.equal(h.zaehlung.buchungen, 16);
+  assert.equal(h.zaehlung.buchungen, 15);
   // in der Rechnung: Entnommen im Jahr = Abfluss der Prüfung (brutto)
   const st = { ...stand(), tage: hubTage(d, opt).tage };
   nahe(entnahmenJahr(st).ist, e.summe.abfluss, "Jahreskarte = Prüfung");

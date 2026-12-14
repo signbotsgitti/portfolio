@@ -12,7 +12,7 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 2.3 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 2.5 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Banken (Konten und Depots)
@@ -57,6 +57,26 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     heute“. Wer den Plan ändert, sieht in den Einstellungen sofort die Folge: Die Zeile über den Kacheln nennt neben
     der Reichweite, wie weit das Jahr über oder unter Plan liegt. Gezählt wird aus dem Bank-Hub (siehe unten), ohne
     Bank-Hub aus den Tagessummen vom Surface; einen Eintrag von Hand gibt es nicht mehr.
+  - **Gemessen und angenommen getrennt:** Gemessen sind Depots und Konten; Immobilien und weitere Werte sind
+    eingetragen und wachsen nach Annahme. Der Überblick nennt beide Teile. Gegen die Entnahmen steht nur der Ertrag
+    des flüssigen Vermögens (nach Steuern); der angenommene Wertzuwachs der Objekte steht getrennt darunter und zählt
+    nicht mit. „Plan gegen Ist“ vergleicht zuerst das flüssige Vermögen mit der Vorhersage (Planstände halten es seit
+    2.5 fest), dann das Vermögen mit Objekten.
+  - **Messung (erreichte Rendite):** Je Datenstand vom Surface hält die App einen Messpunkt fest (`messpunkt` in
+    `public/lib/bankhub.js`, Auswertung in `public/lib/messung.js`): Depotwerte, je Papier Stück und Wert, die
+    Kontostände zum selben Tag (Stände aus dem Bank-Hub um spätere Buchungen zurückgerechnet) und was seit dem vorigen
+    Punkt nach außen ging. Daraus rechnet sie zeitgewichtet die Rendite von Depots und Konten zusammen und je
+    Assetklasse: Wert je Stück am Ende gegen den Anfang, gewichtet mit dem Wert am Anfang. Käufe und Verkäufe zählen
+    so nicht als Rendite. Eingehende Zinsen und Ausschüttungen gelten als Ertrag, nicht als Zufluss; einer Klasse
+    werden sie zugerechnet, wenn ISIN oder WKN im Buchungstext steht (höchstens 15 % des Positionswerts), sonst zählen
+    sie vorsichtshalber wie Geld von außen. Ab 180 gemessenen Tagen gibt es einen Wert pro Jahr. Ändern sich die
+    gezählten Konten, beginnt die Messung an dieser Stelle neu. Unter Plan steht je Klasse „Ziel“ (Annahme) gegen
+    „Erreicht“ (gemessen) und „Seit Kauf“ (Wert gegen Einstand); für Objekte Annahme und Miete ÷ Wert. Die Messpunkte
+    liegen im Fach `messung` (verschlüsselt; alle der letzten 45 Tage, davor der letzte je Monat). Ohne Bank-Hub
+    bleibt es bei der Rendite aus dem Verlauf, den das Surface mitliefert.
+  - **Rückkopplung:** „Was wäre, wenn“ bekommt ab 180 gemessenen Tagen den Fall „Renditen wie erreicht“. Unter
+    Reichweite steht neben dem Betrag, der ohne Lücke möglich ist, die Entnahme, die in 9 von 10 Verläufen hält
+    (größter gleichbleibender Betrag zum Leben, bei dem das Vermögen in 90 % von 1.000 Verläufen nicht aufgebraucht wird).
   - **Plan über die Zeit:** Werte und Restschulden tragen ihren Stichtag und werden bis heute fortgeschrieben. Was im
     Plan vorbei ist, zählt nicht mehr (und wird gemeldet). Beim Speichern hält die App fest, was der Plan vorhersagt;
     „Plan gegen Ist“ vergleicht später das Vermögen mit dem Startplan.
@@ -73,8 +93,8 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     vom Surface. Die Entnahmen des Jahres zählt die App aus den Buchungen des Hubs (`hubTage` in
     `public/lib/bankhub.js`): was die gewählten Konten verlässt, bis zum heutigen Tag. Nicht gezählt werden
     Überweisungen zwischen gewählten Konten oder an Konten, die nur vom Surface kommen (erkannt an den letzten vier
-    Ziffern), Wertpapiergeschäfte (Stichwörter wie im Surface-Programm) und Buchungen, die als „keine Entnahme“
-    markiert sind; der Plan speichert dazu nur die Kennung des Bank-Hubs (`bankhub.aus`). „Entnahmen prüfen“ zeigt mit
+    Ziffern), Wertpapiergeschäfte (Stichwörter wie im Surface-Programm), eingehende Zinsen und Ausschüttungen
+    (Ertrag, kein Zufluss von außen) und Buchungen, die als „keine Entnahme“ markiert sind; der Plan speichert dazu nur die Kennung des Bank-Hubs (`bankhub.aus`). „Entnahmen prüfen“ zeigt mit
     denselben Regeln, von welchem Konto die Entnahmen auf welches gehen, und dort wird markiert. Die gerechneten
     Tagessummen (ohne Einzelbuchungen) liegen wie der Datenstand verschlüsselt auf dem Gerät, damit die Karte auch ohne
     Netz stimmt. Ist kein Hub-Konto gewählt oder der Hub nie erreichbar gewesen, zählen die Tagessummen vom Surface.
@@ -90,13 +110,15 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 | Datenstand | Supabase, Tabelle `pf_store` | AES-256-GCM, Schlüssel aus dem Kennwort (PBKDF2-HMAC-SHA256, 600.000 Runden) |
 | Geräte-Token | aus dem Kennwort abgeleitet | in der Datenbank liegt nur sein SHA-256-Wert |
 
-Der Datenstand enthält Salden, Depotpositionen, Wertverlauf, Entnahmen als Tagessummen und den Plan. Nicht enthalten:
+Der Datenstand enthält Salden, Depotpositionen, Wertverlauf, Entnahmen als Tagessummen und den Plan; die Messpunkte
+(Fach `messung`) enthalten Depotwerte, je ISIN Stück und Wert, Kontosummen und Summen der Geldflüsse. Nicht enthalten:
 IBANs, volle Kontonummern (nur die letzten vier Ziffern), einzelne Buchungen mit Empfänger oder Text.
 
 Die Daten des Bank-Hubs (mit IBANs, Empfängern und Buchungstexten) entschlüsselt die App im Browser und hält sie nur
-im Speicher, solange sie offen ist (Buchungen ab Dezember des Vorjahres). Abgelegt werden davon allein die
-Tagessummen der Entnahmen (Tag, Abfluss, Zufluss), verschlüsselt auf dem Gerät. Im Plan stehen nur die Kennungen der
-gewählten Hub-Konten (Hashwerte der Bank), der festgelegte Weg und die Kennungen markierter Buchungen.
+im Speicher, solange sie offen ist (Buchungen ab Dezember des Vorjahres). Abgelegt werden davon nur Summen, immer
+verschlüsselt: die Tagessummen der Entnahmen (Tag, Abfluss, Zufluss) auf dem Gerät und in den Messpunkten die Summe
+der Konten, der Geldflüsse und der Erträge je ISIN. Im Plan stehen nur die Kennungen der gewählten Hub-Konten
+(Hashwerte der Bank), der festgelegte Weg und die Kennungen markierter Buchungen.
 
 Im Repository stehen nur Projekt-URL und öffentlicher Schlüssel von Supabase (`public/config.js`). Die Testdaten des
 Bank-Hubs (`test/_bankhub-muster.mjs`) sind erfunden.

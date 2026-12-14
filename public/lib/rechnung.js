@@ -19,6 +19,8 @@
 //              Fehlbetrag. „Aufgebraucht“ ist das Vermögen erst, wenn es nach Schulden und Fehlbetrag bei null ist.
 //   Erledigt   Verkäufe und einmalige Zahlungen, deren Monat vorbei ist, zählen nicht mehr (sie stecken im Bestand).
 
+import { auswertung } from "./messung.js";
+
 export const KONTEN_KLASSE = "Konten (Liquidität)";
 export const KLASSEN = ["Aktien & Aktienfonds", "Anleihen", "Geldmarkt & Tagesgeld", "Gold & Rohstoffe", "Immobilien", "Sonstiges"];
 export const SCHLUESSEL = {
@@ -156,7 +158,11 @@ export function vorbereite(stand, plan) {
     weitere += o.wert0; add(kl, o.w.klasse, o.wert0); add(topf, o.w.klasse, o.w.liquide ? o.wert0 : 0);
   });
   const depots = sum(positionen, (p) => p.wert), gesamt = depots + kontenSumme + weitere;
-  const klassen = [...kl].map(([name, wert]) => ({ name, wert, anteil: gesamt > 0 ? wert / gesamt : 0, rendite: renditeKlasse(plan, name), ertrag: wert * renditeKlasse(plan, name) }));
+  // je Klasse auch: der flüssige Teil (Depots, Konten, laufend entnehmbare Werte) und, was die Depotpositionen gekostet haben
+  const kauf = new Map();
+  for (const p of positionen) if (p.einstand !== null && p.einstand !== undefined) { const k = kauf.get(p.klasse || KLASSEN[0]) ?? { einstand: 0, wert: 0 }; k.einstand += p.einstand; k.wert += p.wert; kauf.set(p.klasse || KLASSEN[0], k); }
+  const klassen = [...kl].map(([name, wert]) => ({ name, wert, anteil: gesamt > 0 ? wert / gesamt : 0, rendite: renditeKlasse(plan, name), ertrag: wert * renditeKlasse(plan, name),
+    fluessig: Math.max(0, topf.get(name) ?? 0), einstand: kauf.get(name)?.einstand ?? null, wertMitEinstand: kauf.get(name)?.wert ?? null }));
   const dazuTopf = (n) => { if (n && !topf.has(n)) topf.set(n, 0); };
   for (const o of objektDaten) for (const z of verkaufsZiele(o.w)) dazuTopf(z.klasse);
   for (const k of plan.schulden ?? []) if (quellKlassen().includes(k.tilgungAus)) dazuTopf(k.tilgungAus);
@@ -237,7 +243,8 @@ export function vorbereite(stand, plan) {
 /**
  * Hochrechnung Monat für Monat. Zeilen in „jahre“ (heute, dann je Kalenderjahr zum Dezember oder zum Ende):
  *   [0 jahr, 1 vermögen (flüssig + Objekte − Fehlbetrag), 2 ertrag, 3 bedarf, 4 fehlbetrag, 5 einnahmen,
- *    6 ausPortfolio, 7 schulden, 8 preisniveau, 9 mittleres preisniveau, 10 [wert je Topf mit Objekten]]
+ *    6 ausPortfolio, 7 schulden, 8 preisniveau, 9 mittleres preisniveau, 10 [wert je Topf mit Objekten],
+ *    11 flüssiges Vermögen (ohne Objekte, abzüglich Fehlbetrag)]
  * Optionen: konstant (fester Bedarf statt der Phasen), aufzeichnen (Zeilen und Ereignisse), zufall() (liefert je
  *   Kalenderjahr { mf, omf, mInfl }), bahn(zeile, vermögenNachSchulden, preis), nurLuecke (endet bei der ersten Lücke).
  */
@@ -248,18 +255,18 @@ export function simuliere(B, { konstant = null, aufzeichnen = true, zufall = nul
   const einF = B.ein.map(() => 1), fixF = B.fix.map(() => 1), gez = [];
   const sim = {
     jahre: [], verkaeufe: [], ereignisse: [], luecken: [], lueckeAb: null, aufgebrauchtAb: null, kontenLeerAb: null, fehlEnde: 0, fehlMax: 0,
-    erste12: { rendite: 0, bedarf: 0, einnahmen: 0, ausPortfolio: 0 }, laufend: [],
+    erste12: { rendite: 0, renditeFluessig: 0, renditeObjekte: 0, bedarf: 0, einnahmen: 0, ausPortfolio: 0 }, laufend: [],
   };
   let mf = B.mf, omf = B.omf, mInfl = B.mInfl, teuerung = 1, fehl = 0, jahr = B.jahr0, mon = B.mon0, cur = null, nZeile = 0, zeileNr = 0, pPtr = 0, ePtr = 0, offen = null;
   const saldo = (k, m) => K[k].h0 + (K[k].rest - K[k].h0) * Math.min(1, m / K[k].mEnde);
   const schuld = (m) => { let s = 0; for (let k = 0; k < nK; k++) s += zust[k] === 0 ? saldo(k, m) : zust[k] === 1 ? rest2[k] : 0; return s; };
   const jeTopf = () => { const w = b.slice(); for (let j = 0; j < nO; j++) if (O[j].topf >= 0) w[O[j].topf] += ow[j]; return w; };
-  if (aufzeichnen) sim.jahre.push([jahr, summe(b) + summe(ow), 0, 0, 0, 0, 0, schuld(0), 1, 1, jeTopf()]);
+  if (aufzeichnen) sim.jahre.push([jahr, summe(b) + summe(ow), 0, 0, 0, 0, 0, schuld(0), 1, 1, jeTopf(), summe(b)]);
 
   for (let monat = 1; monat <= B.M; monat++) {
     mon += 1; if (mon > 12) { mon = 1; jahr += 1; }
     if (zufall !== null && (monat === 1 || mon === 1)) { const z = zufall(); mf = z.mf; omf = z.omf; mInfl = z.mInfl; }
-    if (cur === null) { cur = [jahr, 0, 0, 0, 0, 0, 0, 0, 1, 0, null]; nZeile = 0; }
+    if (cur === null) { cur = [jahr, 0, 0, 0, 0, 0, 0, 0, 1, 0, null, 0]; nZeile = 0; }
     teuerung *= mInfl; cur[9] += teuerung; nZeile += 1;
     const iso = aufzeichnen ? `${jahr}-${mon < 10 ? "0" : ""}${mon}` : null;
 
@@ -292,10 +299,11 @@ export function simuliere(B, { konstant = null, aufzeichnen = true, zufall = nul
       sim.laufend.push({ monat: iso, jahr, bedarf: phase, fest: fest + (monat === 1 ? festNomBasis : festNom / teuerung), festBasis: fest + festNomBasis, raten: monat === 1 ? raten : raten / teuerung, ratenNominal: raten, einnahmen: monat === 1 ? basis : inc / teuerung, einBasis: basis });
     }
 
-    // Erträge: flüssige Töpfe (Gewinne nach Steuern) und Objekte
-    let ret = 0;
+    // Erträge: flüssige Töpfe (Gewinne nach Steuern) und, getrennt davon, der Wertzuwachs der Objekte (kein Geld)
+    let ret = 0, retObj = 0;
     for (let i = 0; i < n; i++) { let g = b[i] * (mf[i] - 1); if (g > 0) g *= B.nachSteuer; b[i] += g; ret += g; }
-    for (let j = 0; j < nO; j++) if (!weg[j]) { const g = ow[j] * (omf[j] - 1); ow[j] += g; ret += g; }
+    for (let j = 0; j < nO; j++) if (!weg[j]) { const g = ow[j] * (omf[j] - 1); ow[j] += g; retObj += g; }
+    const retFl = ret; ret += retObj;
 
     // Verkäufe und Auszahlungen: Wert minus Kosten, davon zuerst die verknüpften Kredite, der Rest in die Ziele
     let extra = 0;
@@ -379,9 +387,9 @@ export function simuliere(B, { konstant = null, aufzeichnen = true, zufall = nul
 
     const ausPf = vorher - liq;
     cur[2] += ret; cur[3] += bedarf; cur[5] += inc; cur[6] += ausPf;
-    if (monat <= 12) { sim.erste12.rendite += ret; sim.erste12.bedarf += bedarf; sim.erste12.einnahmen += inc; sim.erste12.ausPortfolio += ausPf; }
+    if (monat <= 12) { sim.erste12.rendite += ret; sim.erste12.renditeFluessig += retFl; sim.erste12.renditeObjekte += retObj; sim.erste12.bedarf += bedarf; sim.erste12.einnahmen += inc; sim.erste12.ausPortfolio += ausPf; }
     if (mon === 12 || monat === B.M) {
-      cur[1] = v; cur[4] = fehl; cur[7] = schuld(monat); cur[8] = teuerung; cur[9] /= nZeile;
+      cur[1] = v; cur[4] = fehl; cur[7] = schuld(monat); cur[8] = teuerung; cur[9] /= nZeile; cur[11] = liq - fehl;
       if (aufzeichnen) { cur[10] = jeTopf(); sim.jahre.push(cur); }
       if (bahn !== null) bahn(zeileNr++, v - cur[7], teuerung);
       cur = null;
@@ -419,7 +427,11 @@ export function rechne(stand) {
   }
   const monate = [...jeMonat.values()].sort((a, b) => (a.monat < b.monat ? 1 : -1));
 
-  // Rendite aus dem Verlauf (zeitgewichtet, Entnahmen herausgerechnet)
+  // Gemessene Rendite von Depots und Konten (zeitgewichtet, Geldflüsse nach außen herausgerechnet).
+  // Mit dem Bank-Hub aus den Messpunkten der App (stand.messung, siehe lib/messung.js): Kontostände, Geldflüsse und
+  // Depotwerte passen dann zusammen. Ohne Bank-Hub wie bisher aus dem Verlauf, den das Surface mitliefert.
+  const klasseJetzt = new Map(positionen.map((p) => [p.isin, p.klasse || KLASSEN[0]]));
+  const messung = Array.isArray(stand.messung) ? auswertung(stand.messung, (isin, kurz) => (klasseJetzt.has(isin) ? SCHLUESSEL[klasseJetzt.get(isin)] ?? kurz : kurz)) : null;
   const verlauf = stand.verlauf ?? [];
   let twrFaktor = 1, nettoVerlauf = 0;
   for (let i = 1; i < verlauf.length; i++) {
@@ -427,10 +439,15 @@ export function rechne(stand) {
     if (a.gesamt > 0) twrFaktor *= (b.gesamt + b.netto) / a.gesamt;
     nettoVerlauf += b.netto;
   }
-  const verlaufSeit = verlauf.length ? verlauf[0].d : heute;
-  const verlaufTage = verlauf.length ? tageZwischen(verlaufSeit, heute) : 0;
-  const hatVerlauf = verlauf.length >= 2 && verlaufTage >= 1;
-  const ertragSeitStart = hatVerlauf ? depots + konten - verlauf[0].gesamt + nettoVerlauf : null;
+  let verlaufSeit = verlauf.length ? verlauf[0].d : heute;
+  let verlaufTage = verlauf.length ? tageZwischen(verlaufSeit, heute) : 0;
+  let hatVerlauf = verlauf.length >= 2 && verlaufTage >= 1;
+  let ertragSeitStart = hatVerlauf ? depots + konten - verlauf[0].gesamt + nettoVerlauf : null;
+  let twr = hatVerlauf ? twrFaktor - 1 : null, twrProJahr = hatVerlauf && verlaufTage >= 180 ? Math.pow(twrFaktor, 365.25 / verlaufTage) - 1 : null;
+  if (messung) {
+    hatVerlauf = messung.tage >= 1; verlaufSeit = messung.seit ?? messung.erster ?? heute; verlaufTage = messung.tage;
+    twr = messung.twr; twrProJahr = messung.twrProJahr; ertragSeitStart = messung.ertrag; nettoVerlauf = messung.fluss;
+  }
 
   // Einstand
   const mitEinstand = positionen.filter((p) => p.einstand !== null && p.einstand !== undefined);
@@ -459,7 +476,7 @@ export function rechne(stand) {
   return {
     plan, heute, jahrHeute, geburtsjahr, alter: geburt === null || monatNr(geburt) === null ? null : Math.floor((monatNr(heute) - monatNr(geburt)) / 12), ende: plan.ende, endeJahr: jahrVon(plan.ende ?? heute),
     schuldenHeute, nettoVermoegen: gesamt - schuldenHeute, inflation: plan.inflation ?? 0, ereignisse: sim.ereignisse,
-    gesamt, depots, konten, weitere, klassen, renditeGewichtet,
+    gesamt, depots, konten, weitere, klassen, renditeGewichtet, fluessig: summe(B.start), messung,
     bedarfMonat: jetzt.summe, einnahmenMonat: jetzt.einnahmen, planPortfolioMonat: Math.max(0, jetzt.summe - jetzt.einnahmen), stufen,
     festModus: B.dazu ? "dazu" : "enthalten", festAnzahl: B.fix.length,
     istPortfolioMonat, istRechnung: brutto ? "brutto" : "netto", istSeit, istBis, istMonate, abfluss, zufluss, netto, monate,
@@ -468,8 +485,7 @@ export function rechne(stand) {
     kontenLeerAb: iso(sim.kontenLeerAb), nachhaltigMonat: lo, erste12: sim.erste12,
     jahre: sim.jahre, verkaeufe: sim.verkaeufe, kontenZuerst: B.kontenZuerst, objekte: B.obj, kredite: B.kred, erledigt, hinweise, basis: B, klassenNamen: B.namen,
     verlaufSeit, verlaufTage, hatVerlauf,
-    twr: hatVerlauf ? twrFaktor - 1 : null,
-    twrProJahr: hatVerlauf && verlaufTage >= 180 ? Math.pow(twrFaktor, 365.25 / verlaufTage) - 1 : null,
+    twr, twrProJahr,
     ertragSeitStart, nettoEntnahmenVerlauf: hatVerlauf ? nettoVerlauf : null,
   };
 }

@@ -1,16 +1,18 @@
 // Tragweite – Steuerung. Schlüssel und Verschlüsselung: lib/crypto.js. Rechnung: lib/rechnung.js. Einstellungen: lib/plan.js.
-// Zwei Fächer in der Datenbank, beide verschlüsselt: „stand“ (Bankdaten, schreibt das Surface-Programm) und
-// „plan“ (Einstellungen, schreibt die App). Lesbar wird beides erst hier auf dem Gerät.
+// Drei Fächer in der Datenbank, alle verschlüsselt: „stand“ (Bankdaten, schreibt das Surface-Programm), „plan“
+// (Einstellungen, schreibt die App) und „messung“ (Messpunkte für die erreichte Rendite, schreibt die App).
+// Lesbar wird alles erst hier auf dem Gerät.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encrypt, decrypt, toB64, fromB64, KENNWORT_LEN } from "./lib/crypto.js";
 import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, entnahmenJahr, eur, fehlbetrag, monatJahr as monatText, tageZwischen } from "./lib/stand.js";
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { themenZustand } from "./lib/zustand.js";
-import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage } from "./lib/bankhub.js";
+import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage, messpunkt } from "./lib/bankhub.js";
+import { vorgaenger, fuegeEin } from "./lib/messung.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.4.0";
+const VERSION = "2.5.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -29,6 +31,7 @@ const S = {
   stand: null, rev: 0, updatedAt: null,   // Bankdaten vom Surface
   hub: null,                              // Konten aus dem Bank-Hub: { eingerichtet, konten, stand, fehler } (ohne IBANs, nur im Speicher)
   hubTage: null,                          // Tagessummen der Entnahmen aus dem Bank-Hub, zuletzt gerechnet (auf dem Gerät verschlüsselt abgelegt)
+  messung: null, messRev: 0,              // Messpunkte für die erreichte Rendite: { v: 1, punkte: [...] } (Fach „messung“)
   plan: null, planRev: 0,                 // Einstellungen der App (null: noch keine, dann gilt der Plan im Stand)
   planAlt: false,                         // der Plan ist beim Laden umgerechnet und noch nicht neu gespeichert: "v08" (frühere Fassung) | "bedarf" (feste Ausgaben aus dem Betrag gelöst) | false
   wirk: null,                             // Stand mit angewendeten Einstellungen; damit wird gerechnet und angezeigt
@@ -103,11 +106,14 @@ function hubTageFuer(plan) {
   if (hubDaten) return { ...hubTage(hubDaten, { auswahl: hubAuswahl(plan), surfaceNr: surfaceNr(), ausgenommen: plan?.bankhub?.aus ?? [], heute: heute() }), bis: heute() };
   return S.hubTage;
 }
-/** Datenstand für einen Plan: Kontostände und, wenn es sie gibt, Entnahmen aus dem Bank-Hub (gezählt bis zu ihrem Abruf). */
+/**
+ * Datenstand für einen Plan: Kontostände und, wenn es sie gibt, Entnahmen aus dem Bank-Hub (gezählt bis zu ihrem Abruf).
+ * Zählt der Bank-Hub mit, kommt auch die gemessene Rendite aus den Messpunkten der App (statt aus dem Verlauf vom Surface).
+ */
 function mitHub(plan) {
   if (!S.stand || pruefe(S.stand)) return S.stand;
   const st = mitBankhub(S.stand, S.hub?.konten, hubAuswahl(plan)), ht = hubTageFuer(plan);
-  return ht ? { ...st, tage: ht.tage, zaehlung: ht.zaehlung, tageBis: ht.bis } : st;
+  return ht ? { ...st, tage: ht.tage, zaehlung: ht.zaehlung, tageBis: ht.bis, messung: S.messung?.punkte ?? [] } : st;
 }
 function setzeWirk() {
   S.wirk = S.stand && !pruefe(S.stand) ? wirksam(mitHub(S.plan), S.plan) : S.stand;
@@ -137,6 +143,47 @@ async function uebernimmPlan(row, speichern) {
   if (speichern) LS.set("plan", { rev: row.rev, data: row.data });
   setzeWirk();
 }
+/** Messpunkte: aus der Datenbank übernehmen (verschlüsselt auch auf dem Gerät abgelegt). */
+async function uebernimmMessung(row, speichern) {
+  const m = JSON.parse(await decrypt(S.keys.aes, "messung", row.data));
+  S.messung = m?.v === 1 && Array.isArray(m.punkte) ? m : null; S.messRev = row.rev;
+  if (speichern) LS.set("messung", { rev: row.rev, data: row.data });
+  setzeWirk();
+}
+let messGeholt = false; // das Fach „messung“ ist in dieser Sitzung schon einmal aus der Datenbank gelesen
+async function holeMessung() {
+  const r = await rpc("pf_get", { p_token: S.keys.token, p_slot: "messung", p_known_rev: S.messung ? S.messRev : null });
+  messGeholt = true;
+  if (r.unchanged) return;
+  if (r.data) await uebernimmMessung(r, true);
+  else if (S.messung) { S.messung = null; S.messRev = 0; LS.del("messung"); setzeWirk(); } // Ablage wurde zurückgesetzt
+}
+/**
+ * Hält zum Datenstand einen Messpunkt fest (Depotwerte, Kontostände, Geldflüsse seit dem vorigen Punkt), sobald die
+ * Buchungen aus dem Bank-Hub da sind. Je Datenstand vom Surface entsteht ein Punkt; ändert sich nichts, wird nichts geschrieben.
+ */
+async function messe(nochmal = true) {
+  if (!hubDaten || !S.keys || !S.stand || pruefe(S.stand) || !S.wirk) return;
+  if (!messGeholt) await holeMessung(); // erst den Stand der Datenbank kennen, dann schreiben
+  const plan = basisPlan(), auswahl = hubAuswahl(plan);
+  if (!auswahl.length) return;
+  const keys = S.keys, punkte = S.messung?.punkte ?? [];
+  const p = messpunkt(S.wirk, hubDaten, { auswahl, surfaceNr: surfaceNr(), vorher: vorgaenger(punkte, planTag()), seit: hubSeit(), heute: heute() });
+  const neu = fuegeEin(punkte, p);
+  if (JSON.stringify(neu) === JSON.stringify(punkte)) return;
+  const data = await encrypt(keys.aes, "messung", JSON.stringify({ v: 1, punkte: neu }));
+  try {
+    const r = await rpc("pf_put", { p_token: keys.token, p_slot: "messung", p_data: data, p_rev: S.messRev });
+    if (S.keys !== keys) return;
+    S.messung = { v: 1, punkte: neu }; S.messRev = r.rev;
+    LS.set("messung", { rev: r.rev, data });
+    setzeWirk();
+  } catch (err) {
+    // ein anderes Gerät war schneller: dessen Stand holen und einmal neu versuchen; sonst bleibt es beim nächsten Laden
+    if (err.status === 409 && nochmal && S.keys === keys) { try { await holeMessung(); await messe(false); } catch { /* beim nächsten Laden */ } }
+  }
+}
+
 /** Schreibt die Einstellungen. erwartet = bisherige Nummer des Fachs (0: noch leer); bei Abweichung Fehler 409. */
 async function schreibePlan(plan, erwartet) {
   const data = await encrypt(S.keys.aes, "plan", JSON.stringify(fuerSpeicher(plan)));
@@ -177,6 +224,7 @@ async function lade(manuell) {
     if (r.data) { await uebernimmStand(r, true); neu = true; }
     else if (!r.unchanged) S.phase = S.stand ? "bereit" : "leer";
     const planNeu = await holePlan();
+    try { await holeMessung(); } catch { /* die Messung ist Zugabe: ohne sie geht alles andere weiter */ }
     S.online = true; S.meldung = null;
     if (planNeu && S.tab === "einstellungen" && !ungespeichert()) S.form = S.plan ? formAusPlan(S.plan) : null;
     if (manuell) toast(neu ? "Neuer Stand geladen." : planNeu ? "Einstellungen neu geladen." : S.stand ? "Der Stand ist aktuell." : "Noch kein Datenstand vorhanden.");
@@ -203,16 +251,21 @@ function hubFehler(err) {
   if (err?.name === "OperationError") return "Die Daten des Bank-Hubs lassen sich mit diesem Kennwort nicht lesen.";
   return "Der Bank-Hub ist gerade nicht erreichbar.";
 }
+/** Ab diesem Tag werden die Buchungen aus dem Bank-Hub geladen: Dezember des Vorjahres. */
+const hubSeit = () => `${Number(heute().slice(0, 4)) - 1}-12-01`;
 /** Konten, Kontostände und die Buchungen des laufenden Jahres holen (ab Dezember davor: reichen sie so weit, zählt das Jahr ab 1. Januar). */
 function ladeHub() {
   if (!S.keys) return Promise.resolve();
   hubLaeuft ??= (async () => {
     const keys = S.keys;
     try {
-      const d = await hubLaden(`${Number(heute().slice(0, 4)) - 1}-12-01`);
+      const d = await hubLaden(hubSeit());
       if (S.keys !== keys) return;
       hubDaten = d.eingerichtet ? d : null;
       S.hub = { eingerichtet: d.eingerichtet, konten: hubKonten(d), stand: d.stand, fehler: null };
+      setzeWirk();
+      try { await messe(); } catch { /* ohne neuen Messpunkt geht es auch */ }
+      if (S.keys !== keys) return;
     } catch (err) {
       if (S.keys !== keys) return;
       S.hub = { ...(S.hub ?? { konten: [] }), fehler: hubFehler(err) };
@@ -252,9 +305,9 @@ function zeigePruefung() {
 }
 
 function abmelden(text = null) {
-  LS.del("key"); LS.del("stand"); LS.del("plan"); LS.del("hubtage");
-  pruefung = null; hubDaten = null; hubAbgelegt = null;
-  Object.assign(S, { hub: null, hubTage: null, keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
+  LS.del("key"); LS.del("stand"); LS.del("plan"); LS.del("hubtage"); LS.del("messung");
+  pruefung = null; hubDaten = null; hubAbgelegt = null; messGeholt = false;
+  Object.assign(S, { hub: null, hubTage: null, messung: null, messRev: 0, keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
   if (S.tab === "einstellungen") S.tab = S.vorher;
   schliesseBlatt();
   render();
@@ -396,12 +449,12 @@ function oeffneEinstellungen() {
 }
 
 // ---------- Erfolgsquote: rechnet im Hintergrund, die Seite wartet nicht darauf ----------
-const Z = { fuer: null, nr: 0, erfolg: null, tabelle: null, vorschlaege: null, fehler: false, worker: null, ohneWorker: false };
+const Z = { fuer: null, nr: 0, erfolg: null, tabelle: null, vorschlaege: null, sicher: null, fehler: false, worker: null, ohneWorker: false };
 /** Ergebnisse zum gezeigten Stand, sonst null (dann zeigt die Seite „wird gerechnet“). */
 const zufall = () => (S.wirk && Z.fuer === S.wirk ? Z : null);
 function nimmZufall(nr, art, daten) {
   if (nr !== Z.nr) return; // gehört zu einem älteren Stand
-  if (art === "erfolg") Z.erfolg = daten; else if (art === "tabelle") Z.tabelle = daten; else if (art === "vorschlaege") Z.vorschlaege = daten; else Z.fehler = true;
+  if (art === "erfolg") Z.erfolg = daten; else if (art === "tabelle") Z.tabelle = daten; else if (art === "vorschlaege") Z.vorschlaege = daten; else if (art === "sicher") Z.sicher = daten; else Z.fehler = true;
   if (S.phase !== "bereit" || S.tab === "einstellungen" || Z.fuer !== S.wirk) return;
   fuelleErfolg($("#app"), S.wirk, Z);
   if (art === "erfolg") zeichne();
@@ -410,13 +463,13 @@ function nimmZufall(nr, art, daten) {
 function rechneHier(nr, stand) {
   const melde = (art, daten) => nimmZufall(nr, art, daten), gilt = () => nr === Z.nr;
   Promise.all([import("./lib/zufall.js"), import("./lib/optimierung.js"), new Promise((fertig) => setTimeout(fertig, 50))])
-    .then(([z, o]) => z.rechneSchrittweise(stand, melde, gilt).then(() => o.vorschlaegeSchrittweise(stand, melde, gilt)))
+    .then(([z, o]) => z.rechneSchrittweise(stand, melde, gilt).then(() => o.vorschlaegeSchrittweise(stand, melde, gilt)).then(() => z.sicherSchrittweise(stand, melde, gilt)))
     .catch(() => nimmZufall(nr, "fehler", null));
 }
 function starteZufall() {
   const stand = S.wirk;
   if (!stand || Z.fuer === stand) return;
-  Object.assign(Z, { fuer: stand, erfolg: null, tabelle: null, vorschlaege: null, fehler: false });
+  Object.assign(Z, { fuer: stand, erfolg: null, tabelle: null, vorschlaege: null, sicher: null, fehler: false });
   const nr = ++Z.nr;
   if (!Z.ohneWorker) {
     try {
@@ -740,6 +793,8 @@ async function start() {
       if (cache?.data) await uebernimmStand(cache, false); else S.phase = "leer";
       const planCache = LS.get("plan");
       if (planCache?.data) { try { await uebernimmPlan(planCache, false); } catch { LS.del("plan"); S.plan = null; S.planRev = 0; setzeWirk(); } }
+      const messCache = LS.get("messung"); // Messpunkte vom letzten Mal
+      if (messCache?.data) { try { await uebernimmMessung(messCache, false); } catch { LS.del("messung"); S.messung = null; S.messRev = 0; } }
       const hubCache = LS.get("hubtage"); // Entnahmen aus dem Bank-Hub vom letzten Mal, bis neue geladen sind
       if (hubCache) { try { S.hubTage = JSON.parse(await decrypt(S.keys.aes, "hubtage", hubCache)); setzeWirk(); } catch { LS.del("hubtage"); } }
     } catch {

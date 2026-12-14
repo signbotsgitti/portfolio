@@ -596,18 +596,24 @@ export function planAusForm(f, heute, alt = null) {
 
 // ---------------------------------------------------------------- Planstände
 /**
- * Hält beim Speichern fest, was der Plan zu diesem Zeitpunkt vorhersagt: je Jahr das Vermögen nach Schulden.
+ * Hält beim Speichern fest, was der Plan zu diesem Zeitpunkt vorhersagt: je Jahr das Vermögen nach Schulden und
+ * (fl, seit Fassung 2.5) das flüssige Vermögen allein, also ohne die Objekte mit ihren angenommenen Werten.
  * Der erste Stand bleibt als Startplan immer erhalten, dazu die jüngsten; am selben Tag wird der letzte ersetzt.
  */
 export function mitStand(plan, r) {
   const d = String(r.heute).slice(0, 10);
-  const neu = { d, pfad: r.jahre.map((z) => [z[0], Math.round(z[1] - z[7]), Math.round(z[8] * 10000) / 10000]) };
+  const neu = { d, pfad: r.jahre.map((z) => [z[0], Math.round(z[1] - z[7]), Math.round(z[8] * 10000) / 10000]), fl: r.jahre.map((z) => Math.round(z[11] ?? 0)) };
   let staende = [...(plan.staende ?? [])];
   if (staende.length > 1 && staende[staende.length - 1].d === d) staende.pop();
   else if (staende.length === 1 && staende[0].d === d) staende = [];
   staende.push(neu);
   if (staende.length > MAX_STAENDE) staende = [staende[0], ...staende.slice(staende.length - MAX_STAENDE + 1)];
   return { ...plan, staende };
+}
+/** Dasselbe für das flüssige Vermögen; null, wenn der Planstand es noch nicht festgehalten hat (vor Fassung 2.5). */
+export function vorhersageFluessig(standEintrag, tag) {
+  const fl = standEintrag?.fl, p = standEintrag?.pfad ?? [];
+  return Array.isArray(fl) && fl.length === p.length ? vorhersage({ d: standEintrag.d, pfad: p.map((z, i) => [z[0], fl[i]]) }, tag) : null;
 }
 /** Was ein Planstand für einen Tag vorhersagt (zwischen den Jahreswerten geradlinig); null außerhalb seines Zeitraums. */
 export function vorhersage(standEintrag, tag) {

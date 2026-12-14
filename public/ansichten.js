@@ -4,7 +4,7 @@
 // Kurven werden in echter Pixelbreite gezeichnet (zeichne).
 import { eur, prozent, prozentVz, zahl, monat, monatJahr, datum, ergebnis, ueberblick, entnahmenJahr, quoteText, fehlbetrag, EREIGNIS_WORT } from "./lib/stand.js";
 import { SCHLUESSEL } from "./lib/rechnung.js";
-import { vorhersage } from "./lib/plan.js";
+import { vorhersage, vorhersageFluessig } from "./lib/plan.js";
 import { wegeFuerLuecke } from "./lib/optimierung.js";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -105,7 +105,14 @@ function htmlErfolgTabelle(stand, z) {
     return `<li class="${t.id === "plan" ? "plan" : ""}"><span class="name"><span>${esc(t.name)}</span><span class="unter">${luecke}, ohne Lücke möglich ${eur(t.nachhaltig)}</span></span>
       ${geteilt ? bahn(teile.map(([k, q]) => ({ klasse: k, anteil: q }))) : balken1(t.id === "plan" ? "gold" : "neutral", t.quote)}<span class="quote">${qt(t.quote)}</span>
       ${geteilt ? `<p class="legende aufteilung">${teile.map(([k, q]) => `<span class="eintrag"><span class="farbe ${k}"></span>${qt(q)} ${KURZWORT[k]}</span>`).join("")}</p>` : ""}</li>`;
-  }).join("")}</ul>`;
+  }).join("")}</ul>${htmlErreichtHinweis(ergebnis(stand), z.tabelle.some((t) => t.id === "erreicht"))}`;
+}
+/** Unter der Tabelle: was die Zeile „Renditen wie erreicht“ bedeutet, oder ab wann es sie gibt. */
+function htmlErreichtHinweis(r, da) {
+  const m = r.messung;
+  if (!m) return "";
+  if (da) return `<p class="klein" data-erreicht>„Renditen wie erreicht“: Die gemessenen Klassen laufen mit ihrer erreichten Rendite weiter (hochgerechnet aus ${m.tage} Tagen), alle anderen mit dem Ziel.</p>`;
+  return `<p class="klein" data-erreicht>Die Zeile „Renditen wie erreicht“ kommt dazu, sobald 180 Tage gemessen sind (bisher ${m.tage}).</p>`;
 }
 function htmlLegende(r, z, mitKlassen = false) {
   return [`<span class="eintrag"><span class="farbe gold"></span>${mitKlassen ? "Vermögen nach Darlehen" : "Plan"}</span>`,
@@ -113,7 +120,7 @@ function htmlLegende(r, z, mitKlassen = false) {
     r.luecken.length ? `<span class="eintrag"><span class="farbe luecke"></span>Lücke</span>` : ""].join("");
 }
 const ERFOLG_TEILE = {
-  trio: (stand, z) => htmlQuoteKurz(z), plan: htmlErfolgPlan, tabelle: htmlErfolgTabelle,
+  trio: (stand, z) => htmlQuoteKurz(z), plan: htmlErfolgPlan, tabelle: htmlErfolgTabelle, sicher: (stand, z) => htmlSicher(ergebnis(stand), z),
   "legende-rw": (stand, z) => htmlLegende(ergebnis(stand), z), legende: (stand, z) => htmlLegende(ergebnis(stand), z, true), vorschlaege: (stand, z) => htmlVorschlaege(stand, z),
 };
 /** Trägt die Ergebnisse des Rechners in die schon gezeigte Seite ein (ohne sie neu aufzubauen). */
@@ -145,7 +152,7 @@ function htmlJahr(stand, heute, { titel, mitMonaten }) {
     const z = stand.zaehlung ?? {};
     monate = `<h3>Je Monat</h3><svg class="zeichnung" data-zeichnung="monate" role="img" aria-label="Entnahmen je Monat ${j.jahr} gegen den Plan von ${eur(j.planMonat)} im Monat"></svg>
       <p class="klein">${zurueck.length ? `Zurück kamen ${und(zurueck)}${j.brutto ? "; sie sind nicht abgezogen (Zählweise brutto)" : ""}. ` : ""}${z.quelle === "bankhub"
-        ? `Gezählt ${z.buchungen ?? 0} Buchungen aus dem Bank-Hub, ohne Überweisungen zwischen eigenen Konten (${(z.umbuchungen ?? 0) + (z.anSurface ?? 0)}), Wertpapiergeschäfte (${z.wertpapiere ?? 0}) und Buchungen, die du als keine Entnahme markiert hast (${z.markiert ?? 0}).`
+        ? `Gezählt ${z.buchungen ?? 0} Buchungen aus dem Bank-Hub, ohne Überweisungen zwischen eigenen Konten (${(z.umbuchungen ?? 0) + (z.anSurface ?? 0)}), Wertpapiergeschäfte (${z.wertpapiere ?? 0}), Zinsen und Ausschüttungen (${z.ertraege ?? 0}) und Buchungen, die du als keine Entnahme markiert hast (${z.markiert ?? 0}).`
         : `Gezählt ${z.buchungen ?? 0} Buchungen, ohne Überweisungen zwischen eigenen Konten (${z.umbuchungen ?? 0}), Wertpapiergeschäfte und doppelte Buchungen (${z.dubletten ?? 0}).`}</p>${htmlMonatsTabelle(ergebnis(stand))}`;
   }
   return `<section class="feld"><header><h2>${titel(j.jahr)}</h2>${marke(ur.klasse, ur.icon, ur.text)}</header>
@@ -182,6 +189,7 @@ export function htmlUeberblick(stand, heute, zufall = null) {
       <p class="wort">${u.schulden > 0 ? "Nettovermögen" : "Gesamtvermögen"}</p>
       <p class="zahl">${zahl(u.netto)}<span class="waehrung">€</span></p>
       <p class="klein">${u.schulden > 0 ? "Vermögen abzüglich Darlehen" : "Vermögen ohne Darlehen"}</p>
+      ${r.weitere >= 0.5 ? `<p class="klein" data-teilung>${u.schulden > 0 ? "Vor Darlehen: gemessen" : "Davon gemessen"} ${eur(r.depots + r.konten)} (Depots und Konten), eingetragen ${eur(r.weitere)} (Immobilien und weitere Werte).</p>` : ""}
     </section>
     <section class="bilanz" aria-label="Bilanz: Vermögen und Darlehen">
       <div class="konto"><h2>Vermögen</h2><ul>${aktiva}</ul>${bahn(klassen.map((k) => ({ klasse: `k ${kl(k.name)}`, anteil: Math.max(0, k.wert) / g })))}<p class="summe">${eur(u.gesamt)}</p></div>
@@ -252,11 +260,13 @@ export function htmlVermoegen(stand) {
   }).join("");
 
   let entwicklung;
-  if (!r.hatVerlauf) entwicklung = `<p class="satz">Erster Messpunkt. Die Wertentwicklung entsteht ab dem nächsten Lauf des Programms auf dem Surface.</p>`;
-  else entwicklung = `<p class="satz">Depots und Konten, ${datum(r.verlaufSeit)} bis heute (${r.verlaufTage} Tage).</p>
+  const m = r.messung;
+  if (!r.hatVerlauf) entwicklung = `<p class="satz">${m?.erster ? `Erster Messpunkt vom ${datum(m.erster)}. ` : "Erster Messpunkt. "}Die Wertentwicklung entsteht ab dem nächsten Lauf des Programms auf dem Surface.</p>`;
+  else entwicklung = `<p class="satz">Depots und Konten, ${datum(r.verlaufSeit)} bis ${m ? datum(m.bis) : "heute"} (${r.verlaufTage} Tage)${m ? ", gemessen aus Depotwerten, Kontoständen und den Geldflüssen im Bank-Hub" : ""}.</p>
       <div class="trio"><div><p class="was">zeitgewichtet</p><p class="wie ${vz(r.twr)}">${prozentVz(r.twr)}</p></div>
       ${r.twrProJahr !== null ? `<div><p class="was">pro Jahr</p><p class="wie ${vz(r.twrProJahr)}">${prozentVz(r.twrProJahr)}</p></div>` : ""}
-      <div><p class="was">Ertrag</p><p class="wie">${eur(r.ertragSeitStart)}</p></div></div>`;
+      <div><p class="was">Ertrag</p><p class="wie">${eur(r.ertragSeitStart)}</p></div></div>
+      ${m?.uebersprungen ? `<p class="klein">${m.uebersprungen} ${m.uebersprungen === 1 ? "Tag ist" : "Tage sind"} nicht gemessen, weil sich die gezählten Konten geändert haben.</p>` : ""}`;
 
   const objektName = (id) => (plan.werte ?? []).find((w) => w.id === id)?.name ?? null;
   const schulden = (plan.schulden ?? []).map((k, i) => `<li><span class="name">${esc(k.name)}</span><span class="wert">−${eur(r.kredite[i]?.h0 ?? k.heute)}</span>${chips([
@@ -283,15 +293,18 @@ export function htmlEntnahmen(stand, heute) {
     const d = r.ertragSeitStart / r.nettoEntnahmenVerlauf, max = Math.max(r.ertragSeitStart, r.nettoEntnahmenVerlauf, 1);
     deckung = `<p class="kern">${d >= 1 ? `Ja, zu ${prozent(d)}` : `Nein, nur zu ${prozent(Math.max(0, d))}`}</p>
       ${d < 1 ? `<p class="satz">Der Rest geht an die Substanz.</p>` : ""}
-      <ul class="balkenliste zweispaltig"><li><span class="name">Ertrag seit ${datum(r.verlaufSeit)}</span><span class="wert ${vz(r.ertragSeitStart)}">${eur(r.ertragSeitStart)}</span>${balken1("gut", Math.max(0, r.ertragSeitStart) / max)}</li>
-        <li><span class="name">Entnahmen im selben Zeitraum, netto</span><span class="wert">${eur(r.nettoEntnahmenVerlauf)}</span>${balken1("gold", r.nettoEntnahmenVerlauf / max)}</li></ul>`;
-  } else if (r.hatVerlauf) deckung = `<p class="kern">Ja</p><p class="satz">Seit ${datum(r.verlaufSeit)} gab es netto keine Entnahmen. Der Ertrag in dieser Zeit: ${eur(r.ertragSeitStart)}.</p>`;
-  else deckung = `<p class="satz">Das zeigt sich ab dem zweiten Lauf des Programms auf dem Surface. Bis dahin gibt es nur einen Messpunkt.</p>`;
-  const j = r.erste12, saldo = j.rendite - j.ausPortfolio, max12 = Math.max(j.ausPortfolio, j.rendite, 1);
-  const ausblick = `<h3>Nächste 12 Monate</h3>
+      <ul class="balkenliste zweispaltig"><li><span class="name">Ertrag von Depots und Konten seit ${datum(r.verlaufSeit)}, gemessen</span><span class="wert ${vz(r.ertragSeitStart)}">${eur(r.ertragSeitStart)}</span>${balken1("gut", Math.max(0, r.ertragSeitStart) / max)}</li>
+        <li><span class="name">${r.messung ? "Abflüsse aus Depots und Konten im selben Zeitraum, netto" : "Entnahmen im selben Zeitraum, netto"}</span><span class="wert">${eur(r.nettoEntnahmenVerlauf)}</span>${balken1("gold", r.nettoEntnahmenVerlauf / max)}</li></ul>`;
+  } else if (r.hatVerlauf) deckung = `<p class="kern">Ja</p><p class="satz">Seit ${datum(r.verlaufSeit)} gab es netto keine Entnahmen. Der gemessene Ertrag von Depots und Konten in dieser Zeit: ${eur(r.ertragSeitStart)}.</p>`;
+  else deckung = `<p class="satz">Gemessen wird ab dem zweiten Lauf des Programms auf dem Surface. Bis dahin gibt es nur einen Messpunkt.</p>`;
+  // Ausblick: Gegen die Entnahmen steht nur der Ertrag des flüssigen Vermögens (nach Steuern). Der Wertzuwachs der
+  // Objekte ist eine Annahme und kein Geld, bis verkauft oder ausgezahlt wird; er steht getrennt darunter.
+  const j = r.erste12, saldo = j.renditeFluessig - j.ausPortfolio, max12 = Math.max(j.ausPortfolio, j.renditeFluessig, 1);
+  const ausblick = `<h3>Nächste 12 Monate, nach Plan</h3>
     <ul class="balkenliste zweispaltig"><li><span class="name">aus dem Portfolio</span><span class="wert">${eur(j.ausPortfolio)}</span>${balken1("gold", Math.max(0, j.ausPortfolio) / max12)}</li>
-      <li><span class="name">erwarteter Ertrag</span><span class="wert">${eur(j.rendite)}</span>${balken1("gut", Math.max(0, j.rendite) / max12)}</li></ul>
-    <p class="ergebnis">Das Vermögen ${saldo >= 0 ? "wächst" : "sinkt"} um ${eur(Math.abs(saldo))}. Geplante Ausgaben ${eur(j.bedarf)}, davon ${eur(j.einnahmen)} aus Einnahmen.</p>`;
+      <li><span class="name">erwarteter Ertrag, flüssiges Vermögen${r.plan.steuer > 0 ? " nach Steuern" : ""}</span><span class="wert">${eur(j.renditeFluessig)}</span>${balken1("gut", Math.max(0, j.renditeFluessig) / max12)}</li></ul>
+    <p class="ergebnis" data-ausblick>${saldo >= 0 ? `Der erwartete Ertrag deckt die Entnahmen, es bleiben ${eur(saldo)}.` : `Der erwartete Ertrag deckt die Entnahmen nicht, es fehlen ${eur(-saldo)}; sie gehen an die Substanz.`} Geplante Ausgaben ${eur(j.bedarf)}, davon ${eur(j.einnahmen)} aus Einnahmen.</p>
+    ${Math.abs(j.renditeObjekte) >= 0.5 ? `<p class="klein" data-objekte>Nicht mitgezählt: ${eur(j.renditeObjekte)} angenommener Wertzuwachs von Immobilien und weiteren Werten. Das ist kein Geld, bis verkauft oder ausgezahlt wird.</p>` : ""}`;
 
   const mitFest = r.stufen.some((s) => s.fest > 0.5), mitRaten = r.stufen.some((s) => s.raten > 0.5);
   const maxStufe = Math.max(...r.stufen.map((s) => Math.max(s.bedarf + s.fest + s.raten, s.einnahmen)), 1);
@@ -462,15 +475,66 @@ function htmlVorschlaege(stand, z) {
 function htmlPlanIst(r) {
   const st = r.plan.staende ?? [];
   if (!st.length) return "";
-  const ist = r.nettoVermoegen, tag = String(r.heute).slice(0, 10);
-  const zeile = (s, name) => { const v = vorhersage(s, r.heute); if (v === null) return ""; const d = ist - v; return `<div><dt>${name} vom ${datum(s.d)}</dt><dd>${eur(v)}${Math.abs(d) >= 0.5 ? `<span class="unter ${vz(d)}">${d >= 0 ? "+" : "−"}${eur(Math.abs(d))}</span>` : ""}</dd></div>`; };
+  const tag = String(r.heute).slice(0, 10);
+  const zeile = (s, name, f, ist) => { const v = f(s, r.heute); if (v === null) return ""; const d = ist - v; return `<div><dt>${name} vom ${datum(s.d)}</dt><dd>${eur(v)}${Math.abs(d) >= 0.5 ? `<span class="unter ${vz(d)}">${d >= 0 ? "+" : "−"}${eur(Math.abs(d))}</span>` : ""}</dd></div>`; };
   const start = st[0], letzter = st.length > 1 ? st[st.length - 1] : null;
   const fuss = `Projektbeginn ${monatJahr(r.plan.beginn)}, ${st.length} ${st.length === 1 ? "Planstand" : "Planstände"}.`;
   if (start.d >= tag) return `<section class="feld"><header><h2>Plan gegen Ist</h2></header>
       <p class="satz">Der Startplan ist vom ${datum(start.d)}. Ob das Vermögen über oder unter seiner Vorhersage liegt, zeigt sich hier mit den nächsten Bankdaten.</p><p class="klein">${fuss}</p></section>`;
+  // Zuerst das flüssige Vermögen (Depots, Konten, laufend Entnehmbares): Hier steht Gemessenes gegen die Vorhersage.
+  // Der Vergleich mit Objekten enthält auf beiden Seiten deren angenommene Werte.
+  const beide = (f, ist) => zeile(start, "laut Startplan", f, ist) + (letzter && letzter.d < tag ? zeile(letzter, "laut Plan", f, ist) : "");
+  const fl = beide(vorhersageFluessig, r.fluessig);
+  const fluessig = fl ? `<h3>Flüssiges Vermögen</h3><dl class="angaben" data-planist="fluessig"><div><dt>heute</dt><dd>${eur(r.fluessig)}</dd></div>${fl}</dl>`
+    : `<p class="klein oben" data-planist="spaeter">${st.some((x) => Array.isArray(x.fl)) ? "Der Vergleich des flüssigen Vermögens allein zeigt sich mit den nächsten Bankdaten." : "Den Vergleich des flüssigen Vermögens allein gibt es für Planstände ab Fassung 2.5; er beginnt mit dem nächsten Speichern der Einstellungen."}</p>`;
   return `<section class="feld"><header><h2>Plan gegen Ist</h2></header>
-      <dl class="angaben"><div><dt>Vermögen nach Darlehen heute</dt><dd>${eur(ist)}</dd></div>${zeile(start, "laut Startplan")}${letzter && letzter.d < tag ? zeile(letzter, "laut Plan") : ""}</dl>
-      <p class="klein">${fuss} Darunter steht jeweils, wie weit das Vermögen über oder unter der damaligen Vorhersage liegt.</p></section>`;
+      ${fluessig}
+      <h3>Mit Immobilien und weiteren Werten</h3>
+      <dl class="angaben"><div><dt>Vermögen nach Darlehen heute</dt><dd>${eur(r.nettoVermoegen)}</dd></div>${beide(vorhersage, r.nettoVermoegen)}</dl>
+      <p class="klein">${fuss} Darunter steht jeweils, wie weit das Vermögen über oder unter der damaligen Vorhersage liegt. Immobilien und weitere Werte zählen mit ihrem eingetragenen Wert, der nach Annahme wächst.</p></section>`;
+}
+
+/** Die Entnahme, die in 9 von 10 Verläufen hält (kommt nachträglich vom Rechner). */
+function htmlSicher(r, z) {
+  if (z?.fehler) return "";
+  if (!z?.sicher) return `<p class="klein wartet">Die Entnahme, die in 9 von 10 Verläufen hält, wird gerechnet …</p>`;
+  const x = z.sicher, kk = r.inflation > 0 ? " in heutiger Kaufkraft" : "";
+  if (!x.erreichbar) return `<p class="ergebnis">Selbst ohne Betrag zum Leben wird das Vermögen in mehr als jedem zehnten Verlauf aufgebraucht.</p>`;
+  return `<p class="ergebnis">In 9 von 10 Verläufen nicht aufgebraucht: bis ${eur(x.betrag)} zum Leben im Monat${kk}.</p>
+    <p class="klein">Beide Beträge sind gleichbleibend gedacht, statt der Stufen im Plan (jetzt ${eur(r.stufen[0]?.bedarf ?? 0)}). Der erste rechnet mit den Zielrenditen und verlangt, dass nie flüssige Mittel fehlen. Der zweite lässt die Renditen schwanken und verlangt nur, dass das Vermögen nicht aufgebraucht wird.</p>`;
+}
+
+/**
+ * Rendite je Assetklasse: Ziel (Annahme) gegen erreicht (gemessen), für alles Flüssige. Darunter die Objekte, deren
+ * Wert eingetragen ist und nach Annahme wächst; gemessen wird bei ihnen nichts.
+ */
+function htmlRendite(r) {
+  const m = r.messung, plan = r.plan;
+  const fl = [...r.klassen].filter((k) => k.fluessig >= 0.5).sort((a, b) => b.fluessig - a.fluessig);
+  const zelle = (wert, unter) => (wert === null || wert === undefined ? `<td class="r">–</td>` : `<td class="r ${vz(wert)}">${prozentVz(wert)}${unter ? `<span class="unter">${unter}</span>` : ""}</td>`);
+  const tageText = (n) => `${n} ${n === 1 ? "Tag" : "Tage"}`; // kurz, damit die Tabelle bis 320 px passt
+  const erreicht = (x) => (!x || !(x.tage > 0) ? zelle(null) : x.proJahr !== null ? zelle(x.proJahr, "pro Jahr") : zelle(x.gesamt, tageText(x.tage)));
+  const kauf = (wert, einstand) => zelle(einstand > 0 ? (wert - einstand) / einstand : null);
+  const summeFl = fl.reduce((s, k) => s + k.fluessig, 0), zielFl = summeFl > 0 ? fl.reduce((s, k) => s + k.fluessig * k.rendite, 0) / summeFl : 0;
+  const zeilen = fl.map((k) => `<tr><td><span class="name-farbe ${kl(k.name)}"><span class="farbe"></span>${esc(KURZ(k.name))}</span></td><td class="r">${satzProzent(k.rendite)}</td>${erreicht(m?.klassen?.[SCHLUESSEL[k.name]])}${kauf(k.wertMitEinstand, k.einstand)}</tr>`).join("")
+    + `<tr class="summe"><td>Zusammen</td><td class="r">${satzProzent(zielFl)}</td>${!r.hatVerlauf ? zelle(null) : r.twrProJahr !== null ? zelle(r.twrProJahr, "pro Jahr") : zelle(r.twr, tageText(r.verlaufTage))}${kauf(r.wertMitEinstand, r.einstand)}</tr>`;
+  const ertraege = m ? Object.values(m.klassen).reduce((s, x) => s + (x.ausschuettung ?? 0), 0) : 0;
+  const hinweis = !m ? "Erreicht wird gemessen, sobald Konten aus dem Bank-Hub mitzählen."
+    : !(m.tage > 0) ? `Die Messung beginnt mit dem Datenstand vom ${datum(m.erster ?? r.heute)}. Mit den nächsten Bankdaten steht hier, was jede Klasse gebracht hat, und ab 180 Tagen ein Wert pro Jahr.`
+    : `Erreicht: gemessen vom ${datum(m.seit)} bis ${datum(m.bis)} am Wert je Stück der Depotpositionen, gewichtet nach ihrem Wert. Käufe und Verkäufe zählen nicht als Rendite. ${ertraege >= 0.5 ? `Eingerechnet sind ${eur(ertraege)} Zinsen und Ausschüttungen aus den Buchungen im Bank-Hub.` : "Zinsen und Ausschüttungen, die sich einem Papier zuordnen lassen, gab es in den Buchungen im Bank-Hub nicht."}${m.ausOhne >= 0.5 ? ` Weitere ${eur(m.ausOhne)} ließen sich keinem Papier sicher zuordnen und fehlen hier.` : ""}${m.tage < 180 ? " Unter 180 Tagen steht die Entwicklung im genannten Zeitraum, noch kein Jahreswert." : ""}`;
+  const objekte = r.objekte.map((o) => {
+    const miete = (plan.einnahmen ?? []).filter((e) => o.id !== null && e.objekt === o.id).reduce((s, e) => s + e.betrag, 0) * 12;
+    const annahme = Math.pow(o.q, 12) - 1;
+    return `<tr><td><span class="name-farbe ${kl(o.klasse ?? "Sonstiges")}"><span class="farbe"></span>${esc(o.name)}</span>${o.fest !== null ? `<span class="unter">wächst auf die Auszahlung zu</span>` : ""}</td><td class="r">${satzProzent(annahme)}</td><td class="r">${miete > 0 && o.wert0 > 0 ? satzProzent(miete / o.wert0) : "–"}</td></tr>`;
+  }).join("");
+  return `<section class="feld" data-rendite><header><h2>Rendite je Assetklasse</h2></header>
+      <p class="satz">Ziel ist deine Annahme, erreicht ist gemessen.</p>
+      <h3>Flüssiges Vermögen</h3>
+      <table class="tab eng" data-rendite="fluessig"><thead><tr><th>Klasse</th><th class="r">Ziel p.  a.</th><th class="r">Erreicht</th><th class="r">Seit Kauf</th></tr></thead><tbody>${zeilen}</tbody></table>
+      <p class="klein" data-rendite="hinweis">${hinweis} Seit Kauf: Wert der Depotpositionen gegen ihren Einstand, ohne Zeitbezug.</p>
+      ${objekte ? `<h3>Immobilien und weitere Werte</h3>
+      <table class="tab eng" data-rendite="objekte"><thead><tr><th>Objekt</th><th class="r">Annahme</th><th class="r">Miete ÷ Wert</th></tr></thead><tbody>${objekte}</tbody></table>
+      <p class="klein">Annahme: Wertzuwachs im Jahr. Der Wert ist eingetragen und wächst nach der Annahme; gemessen wird er nicht. Miete ÷ Wert: Jahresmiete laut Plan gegen den heutigen Wert, vor Kosten und Zinsen.</p>` : ""}</section>`;
 }
 
 /** Zwei Segmente; das gewählte hat keine Aktion (ein Tipp darauf ändert nichts). */
@@ -496,10 +560,6 @@ export function htmlPlan(stand, alleJahre, real = true, zufall = null, sicht = "
   const erledigt = [...r.erledigt.map((x) => `${x.art === "verkauf" ? "Verkauf" : x.art === "auszahlung" ? "Auszahlung" : x.art === "zufluss" ? "Zufluss" : "Abfluss"} ${esc(x.name)}${x.monat ? ` (${monatJahr(x.monat)})` : ""}`),
     ...r.hinweise.map((x) => `Kredit ${esc(x.name)}: Vertragsende ${monatJahr(x.monat)} ist vorbei, er gilt als im nächsten Monat fällig`)];
 
-  const klassen = klassenVon(r);
-  const klZeilen = klassen.map((k) => `<tr><td><span class="name-farbe ${kl(k.name)}"><span class="farbe"></span>${esc(KURZ(k.name))}</span></td><td class="r">${prozent(k.anteil)}</td><td class="r">${satzProzent(k.rendite)}</td><td class="r">${zahl(k.ertrag)}</td></tr>`).join("")
-    + `<tr class="summe"><td>Gesamt, gewichtet</td><td class="r">100 %</td><td class="r">${satzProzent(r.renditeGewichtet)}</td><td class="r">${zahl(klassen.reduce((s, k) => s + k.ertrag, 0))}</td></tr>`;
-
   const wichtig = wichtigeJahre(r);
   const jeJahr = new Map();
   const merke = (jahr, html) => jeJahr.set(jahr, (jeJahr.get(jahr) ?? "") + html);
@@ -521,6 +581,7 @@ export function htmlPlan(stand, alleJahre, real = true, zufall = null, sicht = "
       <p class="kern">${rw.kern}</p>
       <p class="satz">${rw.satz}</p>
       <p class="ergebnis">Ohne Lücke möglich: ${eur(r.nachhaltigMonat)} zum Leben im Monat${mitInflation ? " in heutiger Kaufkraft" : ""}.</p>
+      <div data-erfolg="sicher" aria-live="polite">${htmlSicher(r, zufall)}</div>
       <div class="segmente-reihe">${mitInflation ? segmente("Werte in", ["Kaufkraft heute", kaufkraft, "kaufkraft"], ["künftige Euro", !kaufkraft, "kaufkraft"]) : ""}
         ${segmente("Darstellung", ["Klassen", nachKlassen, "plan-sicht"], ["Bandbreite", !nachKlassen, "plan-sicht"])}</div>
       <svg class="verlauf" data-zeichnung="verlauf" data-sicht="${nachKlassen ? "klassen" : "band"}" role="img" aria-label="${nachKlassen ? "Vermögen über die Jahre, je Assetklasse eine Linie; die Werte stehen in der Ablesung darunter" : "Vermögen über die Jahre mit Bandbreite"}"></svg>
@@ -534,12 +595,11 @@ export function htmlPlan(stand, alleJahre, real = true, zufall = null, sicht = "
     <section class="feld"><header><h2>Was wäre, wenn</h2></header>
       <div data-erfolg="tabelle" aria-live="polite">${htmlErfolgTabelle(stand, zufall)}</div></section>
     ${htmlPlanIst(r)}
-    <section class="feld"><header><h2>Rendite je Assetklasse</h2></header>
-      <table class="tab"><thead><tr><th>Klasse</th><th class="r">Anteil</th><th class="r">p. a.</th><th class="r">Ertrag/Jahr</th></tr></thead><tbody>${klZeilen}</tbody></table></section>
+    ${htmlRendite(r)}
     <section class="feld"><header><h2>Jahr für Jahr</h2>
         <button class="umschalter" type="button" data-akt="jahre" aria-pressed="${alleJahre ? "true" : "false"}">${alleJahre ? "Nur wichtige Jahre" : "Alle Jahre"}</button></header>
       <div class="tab-rahmen"><table class="tab eng jahre"><thead><tr><th>Jahr</th><th class="r">${mitSchulden ? "Vermögen<br>netto" : "Vermögen"}</th><th class="r nur-breit">Ausgaben</th>${mitEin ? `<th class="r">Ein&shy;nahmen</th>` : ""}<th class="r">aus Portf.</th><th class="r">Ertrag</th></tr></thead><tbody>${zeilen}</tbody></table></div>
-      <p class="klein">In € je Kalenderjahr${kaufkraft ? ", in heutiger Kaufkraft" : mitInflation ? ", in künftigen Euro" : ""}; Vermögen am Jahresende${mitSchulden ? " nach Darlehen" : ""}.</p></section>
+      <p class="klein">In € je Kalenderjahr${kaufkraft ? ", in heutiger Kaufkraft" : mitInflation ? ", in künftigen Euro" : ""}; Vermögen am Jahresende${mitSchulden ? " nach Darlehen" : ""}.${r.objekte.length ? " Ertrag: flüssiges Vermögen und angenommener Wertzuwachs der Objekte zusammen." : ""}</p></section>
     ${erledigt.length ? `<section class="feld"><header><h2>Erledigt</h2></header><p class="klein oben">Liegt in der Vergangenheit und zählt nicht mehr in der Hochrechnung:</p><ul class="liste einfach">${erledigt.map((x) => `<li>${x}</li>`).join("")}</ul></section>` : ""}`;
 }
 

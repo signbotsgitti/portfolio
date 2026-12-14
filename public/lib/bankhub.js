@@ -4,6 +4,8 @@
 // im Speicher des Geräts. Abgelegt wird hier nur, was auch der Datenstand vom Surface hat (Bank, letzte vier Ziffern,
 // Kontostand), und im Plan die Kennungen der gewählten Konten.
 
+import { SCHLUESSEL } from "./rechnung.js";
+
 /** Adresse des Moduls; gleiche Adresse wie Tragweite (…github.io), deshalb mit script-src 'self' erlaubt. */
 export const MODUL = "/bankhub/lib/anbindung-v1.js";
 /**
@@ -12,6 +14,13 @@ export const MODUL = "/bankhub/lib/anbindung-v1.js";
  * Verwendungszweck und Buchungsart, auch mitten im Wort (wie dort).
  */
 export const WERTPAPIER = /effekten|wertpapier|wp-abrechnung|orderabrechnung|depot/i;
+/**
+ * Erträge (Zinsen, Ausschüttungen, Dividenden), die auf einem gewählten Konto eingehen: kein Geld von außen, sondern
+ * Rendite. Sie zählen weder als Entnahme noch als Zufluss. Nicht gemeint sind Käufe, Verkäufe und Rückzahlungen.
+ */
+export const ERTRAG = /dividend|aussch(?:ü|ue)tt|ertr(?:a|ä|ae)g|zins|kupon|coupon/i;
+const HANDEL = /kauf|order|wp-abrechnung|wertpapierabrechnung|tilgung|r(?:ü|ue)ckzahlung|f(?:ä|ae)lligkeit|einl(?:ö|oe)sung/i;
+const buchungsText = (u) => `${u.gegenpartei?.name ?? ""} ${u.verwendungszweck ?? ""} ${u.buchungsart ?? ""}`;
 
 const cent = (x) => Math.round(x * 100) / 100;
 const ibanNorm = (x) => String(x ?? "").replace(/\s+/g, "").toUpperCase();
@@ -88,19 +97,20 @@ export function mitBankhub(stand, hub, auswahl) {
     if (weg.has(k)) continue;
     const h = ersetzt.get(k);
     const neuer = h && h.saldo !== null && (!k.saldoDatum || zeitpunkt(h.saldoDatum) >= zeitpunkt(k.saldoDatum));
-    konten.push(neuer ? { ...k, saldo: h.saldo, saldoDatum: h.saldoDatum, quelle: "bankhub" } : { ...k, quelle: "surface" });
+    konten.push(neuer ? { ...k, saldo: h.saldo, saldoDatum: h.saldoDatum, quelle: "bankhub", hubId: h.id } : { ...k, quelle: "surface" });
   }
-  for (const h of hub) if (gewaehlt.has(h.id) && !z.get(h.id).konto) konten.push({ name: h.name, bank: h.bank, nr: h.nr, saldo: h.saldo, saldoDatum: h.saldoDatum, quelle: "bankhub" });
+  for (const h of hub) if (gewaehlt.has(h.id) && !z.get(h.id).konto) konten.push({ name: h.name, bank: h.bank, nr: h.nr, saldo: h.saldo, saldoDatum: h.saldoDatum, quelle: "bankhub", hubId: h.id });
   return { ...stand, konten };
 }
 
 /**
- * Regeln, nach denen eine Buchung der gewählten Konten zählt (dieselben für die Prüfung und die Tagessummen):
+ * Regeln, nach denen eine Buchung der gewählten Konten zählt (dieselben für die Prüfung, die Tagessummen und die Messung):
  * nicht bei Überweisungen zwischen gewählten Konten (IBAN der Gegenseite), an Konten, die nur vom Surface kommen
- * (letzte vier Ziffern), bei Wertpapiergeschäften (Stichwörter) und bei Buchungen, die als keine Entnahme markiert sind.
+ * (letzte vier Ziffern), bei eingehenden Erträgen (Zinsen, Ausschüttungen), bei Wertpapiergeschäften (Stichwörter) und
+ * bei Buchungen, die als keine Entnahme markiert sind.
  * art(u): null (nicht gewählt oder ohne Betrag), "umbuchung", "anSurface", "wertpapier", "markiert" oder "zaehlt".
  */
-function regeln(daten, { auswahl = [], surfaceNr = [], ausgenommen = [] } = {}) {
+export function regeln(daten, { auswahl = [], surfaceNr = [], ausgenommen = [] } = {}) {
   const alle = daten?.konten ?? [], gewaehlt = new Set(auswahl);
   const nachId = new Map(alle.map((k) => [k.konto_id, k]));
   const nachIban = new Map(alle.filter((k) => k.iban).map((k) => [ibanNorm(k.iban), k]));
@@ -112,7 +122,9 @@ function regeln(daten, { auswahl = [], surfaceNr = [], ausgenommen = [] } = {}) 
     const gi = ibanNorm(u.gegenpartei?.iban);
     if (gi && ibanGewaehlt.has(gi)) return "umbuchung";
     if (gi && !nachIban.has(gi) && surface.has(nrVon(gi))) return "anSurface";
-    if (WERTPAPIER.test(`${u.gegenpartei?.name ?? ""} ${u.verwendungszweck ?? ""} ${u.buchungsart ?? ""}`)) return "wertpapier";
+    const t = buchungsText(u);
+    if (u.richtung === "eingang" && ERTRAG.test(t) && !HANDEL.test(t)) return "ertrag";
+    if (WERTPAPIER.test(t)) return "wertpapier";
     if (aus.has(u.id)) return "markiert";
     return "zaehlt";
   };
@@ -128,7 +140,7 @@ function regeln(daten, { auswahl = [], surfaceNr = [], ausgenommen = [] } = {}) 
 export function hubTage(daten, { auswahl = [], surfaceNr = [], ausgenommen = [], heute } = {}) {
   const j0 = `${String(heute).slice(0, 4)}-01-01`;
   const { art } = regeln(daten, { auswahl, surfaceNr, ausgenommen });
-  const zaehlung = { quelle: "bankhub", buchungen: 0, umbuchungen: 0, anSurface: 0, wertpapiere: 0, markiert: 0, dubletten: 0 };
+  const zaehlung = { quelle: "bankhub", buchungen: 0, umbuchungen: 0, anSurface: 0, wertpapiere: 0, ertraege: 0, markiert: 0, dubletten: 0 };
   const nachTag = new Map();
   let erster = null;
   for (const u of daten?.umsaetze ?? []) {
@@ -137,7 +149,7 @@ export function hubTage(daten, { auswahl = [], surfaceNr = [], ausgenommen = [],
     if (a === null) continue;
     if (!erster || u.buchungstag < erster) erster = u.buchungstag < j0 ? j0 : u.buchungstag;
     if (u.buchungstag < j0) continue;
-    if (a !== "zaehlt") { zaehlung[{ umbuchung: "umbuchungen", anSurface: "anSurface", wertpapier: "wertpapiere", markiert: "markiert" }[a]]++; continue; }
+    if (a !== "zaehlt") { zaehlung[{ umbuchung: "umbuchungen", anSurface: "anSurface", wertpapier: "wertpapiere", ertrag: "ertraege", markiert: "markiert" }[a]]++; continue; }
     zaehlung.buchungen++;
     const t = nachTag.get(u.buchungstag) ?? { d: u.buchungstag, raus: 0, rein: 0 }, betrag = Math.abs(Number(u.betrag));
     if (u.richtung === "ausgang") t.raus += betrag; else t.rein += betrag;
@@ -146,6 +158,72 @@ export function hubTage(daten, { auswahl = [], surfaceNr = [], ausgenommen = [],
   if (erster && !nachTag.has(erster)) nachTag.set(erster, { d: erster, raus: 0, rein: 0 });
   const tage = [...nachTag.values()].map((t) => ({ d: t.d, raus: cent(t.raus), rein: cent(t.rein) })).sort((x, y) => x.d.localeCompare(y.d));
   return { tage, zaehlung };
+}
+
+/** Kurze Kennung einer Zeichenfolge (nicht umkehrbar genug für Geheimes; hier nur, um eine geänderte Kontenauswahl zu erkennen). */
+function kennung(text) {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+/**
+ * Messpunkt für die gemessene Rendite (siehe lib/messung.js), zum Tag der Bankdaten im Datenstand.
+ * stand: Datenstand mit den Kontoständen aus dem Hub (mitBankhub) und den Assetklassen des Plans (wirksam).
+ * Konten: Kontostände aus dem Hub werden um die Buchungen nach dem Tag der Bankdaten zurückgerechnet, damit Depots
+ * und Konten zum selben Tag bewertet sind. Seit dem vorigen Punkt (vorher) zählt als Fluss nach außen, was die
+ * Regeln als Entnahme oder Zufluss sehen (auch als „keine Entnahme“ Markiertes: Es hat die Konten verlassen).
+ * Erträge werden einem Papier zugeordnet, wenn ISIN oder WKN im Text steht und der Betrag höchstens 15 % seines
+ * Werts ist; ohne Papier mit „Zins“ im Text als Zinsen der Konten (höchstens 2 % der Kontostände). Alles andere
+ * zählt wie Geld von außen, damit die Rendite nicht überschätzt wird.
+ * seit: Tag, ab dem die Buchungen geladen sind. Liegt der vorige Punkt davor oder haben sich die gemessenen Konten
+ * geändert, beginnt die Messung mit diesem Punkt neu (neu: 1). Ergebnis ohne IBANs und ohne Texte.
+ */
+export function messpunkt(stand, daten, { auswahl = [], surfaceNr = [], vorher = null, seit = null, heute = null } = {}) {
+  const d = String(stand.heute).slice(0, 10), bis = heute && heute > d ? heute : d;
+  const { art } = regeln(daten, { auswahl, surfaceNr, ausgenommen: [] });
+  const pos = {}, wkn = new Map();
+  let dep = 0;
+  for (const depot of stand.depots ?? []) for (const p of depot.positionen ?? []) {
+    dep += p.wert ?? 0;
+    if (!p.isin) continue;
+    const x = pos[p.isin] ?? [0, 0, SCHLUESSEL[p.klasse] ?? "sonstiges"];
+    x[0] += p.anzahl ?? 0; x[1] = cent(x[1] + (p.wert ?? 0)); pos[p.isin] = x;
+    if (p.wkn) wkn.set(String(p.wkn).toUpperCase(), p.isin);
+  }
+  const spaeter = new Map(); // je Hub-Konto: Summe der Buchungen nach dem Tag der Bankdaten
+  for (const u of daten?.umsaetze ?? []) {
+    const b = Math.abs(Number(u.betrag));
+    if (u.buchungstag > d && u.buchungstag <= bis && Number.isFinite(b)) spaeter.set(u.konto_id, (spaeter.get(u.konto_id) ?? 0) + (u.richtung === "ausgang" ? -b : b));
+  }
+  let kon = 0;
+  const teile = [];
+  for (const k of stand.konten ?? []) { kon += (k.saldo ?? 0) - (k.hubId ? spaeter.get(k.hubId) ?? 0 : 0); teile.push(k.hubId ? `h${k.hubId}` : `k${k.nr ?? k.name}`); }
+  for (const depot of stand.depots ?? []) teile.push(`d${depot.nr ?? depot.name}`);
+  const p = { d, dep: cent(dep), kon: cent(kon), s: kennung(teile.sort().join("|")), pos, nf: 0 };
+  if (!vorher || vorher.s !== p.s || (seit && vorher.d < seit)) { p.neu = 1; return p; }
+  const bekannt = new Set([...Object.keys(pos), ...Object.keys(vorher.pos ?? {})]);
+  const aus = {};
+  let nf = 0, zins = 0, ausOhne = 0;
+  for (const u of daten?.umsaetze ?? []) {
+    if (!u.buchungstag || u.buchungstag <= vorher.d || u.buchungstag > d) continue;
+    const a = art(u), b = Math.abs(Number(u.betrag));
+    if (a === "zaehlt") nf += u.richtung === "ausgang" ? b : -b;
+    else if (a === "ertrag") {
+      const text = buchungsText(u).toUpperCase();
+      const isin = (text.match(/[A-Z]{2}[A-Z0-9]{9}[0-9]/g) ?? []).find((x) => bekannt.has(x))
+        ?? [...wkn].find(([w]) => new RegExp(`(^|[^A-Z0-9])${w.replace(/[^A-Z0-9]/g, "")}([^A-Z0-9]|$)`).test(text))?.[1] ?? null;
+      const wertVorher = isin ? vorher.pos?.[isin]?.[1] ?? 0 : 0;
+      if (isin && wertVorher > 0 && b <= 0.15 * wertVorher) aus[isin] = cent((aus[isin] ?? 0) + b);
+      else if (!isin && /zins/i.test(text) && b <= 0.02 * Math.max(0, vorher.kon ?? 0)) zins += b;
+      else { ausOhne += b; nf -= b; }
+    }
+  }
+  p.nf = cent(nf);
+  if (Object.keys(aus).length) p.aus = aus;
+  if (zins) p.zins = cent(zins);
+  if (ausOhne) p.ausOhne = cent(ausOhne);
+  return p;
 }
 
 /**

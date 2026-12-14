@@ -62,7 +62,7 @@ const quantil = (sortiert, p) => sortiert[Math.min(sortiert.length - 1, Math.max
  *   band (nur mitBahn): je Jahreszeile wie in rechne().jahre das 10., 50. und 90. Perzentil des Vermögens nach Schulden,
  *        nominal und in heutiger Kaufkraft: { nominal: { p10, p50, p90 }, real: { p10, p50, p90 } }
  */
-export function verlaeufe(stand, { anzahl = LAEUFE, saat = SAAT, mitBahn = true, r = null, roh = false } = {}) {
+export function verlaeufe(stand, { anzahl = LAEUFE, saat = SAAT, mitBahn = true, r = null, roh = false, konstant = null } = {}) {
   r = r ?? rechne(stand);
   const plan = r.plan, B = r.basis;
   const liq = B.namen.map((n) => ({ mu: renditeKlasse(plan, n), sigma: schwankungKlasse(plan, n), z: nr(n) }));
@@ -91,7 +91,7 @@ export function verlaeufe(stand, { anzahl = LAEUFE, saat = SAAT, mitBahn = true,
       return antwort;
     };
     const bahn = mitBahn ? (zeile, netto, preis) => { nominal[zeile][l] = netto; real[zeile][l] = netto / preis; } : null;
-    const sim = simuliere(B, { aufzeichnen: false, zufall, bahn });
+    const sim = simuliere(B, { aufzeichnen: false, zufall, bahn, konstant });
     luecke[l] = sim.lueckeAb === null ? Infinity : sim.lueckeAb;
     if (sim.lueckeAb === null) ohne += 1;
     if (sim.aufgebrauchtAb !== null) pleite += 1;
@@ -125,8 +125,23 @@ export function erfolg(stand) {
   return e;
 }
 
-/** Die Fälle der Was-wäre-wenn-Tabelle: Name und geänderter Plan. */
-export function faelle(plan) {
+/** Kürzel der Klassen, deren erreichte Rendite als Fall taugt (flüssig und messbar). */
+const ERREICHBAR = ["aktien", "anleihen", "geldmarkt", "gold", "sonstiges", "konten"];
+/**
+ * Erreichte Renditen aus der Messung als Prozent pro Jahr je Klasse (nur Klassen mit Jahreswert, also ab 180 Tagen);
+ * null, solange es keinen gibt.
+ */
+export function erreichteRenditen(messung) {
+  const aus = {};
+  for (const k of ERREICHBAR) { const v = messung?.klassen?.[k]?.proJahr; if (v !== null && v !== undefined && Number.isFinite(v)) aus[k] = Math.round(v * 1000) / 10; }
+  return Object.keys(aus).length ? aus : null;
+}
+
+/**
+ * Die Fälle der Was-wäre-wenn-Tabelle: Name und geänderter Plan. erreicht (aus erreichteRenditen): dazu der Fall
+ * „Renditen wie erreicht“, in dem die gemessenen Klassen mit ihrer erreichten Rendite weiterlaufen.
+ */
+export function faelle(plan, erreicht = null) {
   const kopie = () => JSON.parse(JSON.stringify(plan));
   const bedarf = (f) => { const p = kopie(); for (const ph of p.phasen ?? []) ph.betrag *= f; return p; };
   // Rendite aller Klassen außer den Konten um d Prozentpunkte verschieben
@@ -142,7 +157,28 @@ export function faelle(plan) {
     { id: "bedarf+", name: "Leben +10 %", plan: bedarf(1.1) }, { id: "bedarf-", name: "Leben −10 %", plan: bedarf(0.9) },
     { id: "rendite-", name: "Rendite −1 Punkt", plan: rendite(-1) }, { id: "rendite+", name: "Rendite +1 Punkt", plan: rendite(1) },
     { id: "inflation+", name: "Inflation +1 Punkt", plan: inflation(1) },
+    ...(erreicht ? [{ id: "erreicht", name: "Renditen wie erreicht", plan: { ...kopie(), renditen: { ...(plan.renditen ?? {}), ...erreicht } } }] : []),
   ];
+}
+
+/**
+ * Größter gleichbleibender Betrag zum Leben (heutige Kaufkraft, im Monat), bei dem das Vermögen in mindestens „ziel“
+ * der Verläufe nicht aufgebraucht wird. Gleiche Würfel für jeden Versuch, deshalb fällt die Quote mit dem Betrag.
+ * Ergebnis: { betrag (auf 10 € abgerundet), ziel, laeufe, erreichbar (false: selbst mit 0 € nicht) }.
+ * weiter(): zwischen den Versuchen aufgerufen; liefert es false, bricht die Suche ab (Ergebnis null).
+ */
+export async function sichereEntnahme(stand, { r = null, ziel = 0.9, anzahl = 1000, schritte = 11, weiter = async () => true } = {}) {
+  r = r ?? rechne(stand);
+  const quote = (betrag) => verlaeufe(stand, { r, anzahl, mitBahn: false, konstant: betrag }).quote;
+  if (quote(0) < ziel) return { betrag: 0, ziel, laeufe: anzahl, erreichbar: false };
+  let lo = 0, hi = Math.max(2000, 2 * (r.nachhaltigMonat ?? 0) + 2000);
+  for (let n = 0; n < 6; n++) { if (!(await weiter())) return null; if (quote(hi) < ziel) break; lo = hi; hi *= 2; }
+  for (let n = 0; n < schritte; n++) {
+    if (!(await weiter())) return null;
+    const mitte = (lo + hi) / 2;
+    if (quote(mitte) >= ziel) lo = mitte; else hi = mitte;
+  }
+  return { betrag: Math.floor(lo / 10) * 10, ziel, laeufe: anzahl, erreichbar: true };
 }
 
 // je Fall auch die Aufteilung der Verläufe: ohne Lücke, mit zeitweiser Lücke, aufgebraucht (zusammen 1)
@@ -153,7 +189,7 @@ const fallZeile = (stand, f) => { const s = { ...stand, plan: f.plan }, r = rech
 export function wasWaereWenn(stand) {
   let t = MEMO_WWW.get(stand);
   if (t) return t;
-  t = [zeile("plan", "Plan", ergebnis(stand), erfolg(stand)), ...faelle(alsV2(stand.plan, stand.heute)).map((f) => fallZeile(stand, f))];
+  t = [zeile("plan", "Plan", ergebnis(stand), erfolg(stand)), ...faelle(alsV2(stand.plan, stand.heute), erreichteRenditen(ergebnis(stand).messung)).map((f) => fallZeile(stand, f))];
   MEMO_WWW.set(stand, t);
   return t;
 }
@@ -167,10 +203,15 @@ export async function rechneSchrittweise(stand, melde, aktuell = () => true, pau
   if (!aktuell()) return;
   melde("erfolg", e);
   const t = [zeile("plan", "Plan", r, e)];
-  for (const f of faelle(r.plan)) {
+  for (const f of faelle(r.plan, erreichteRenditen(r.messung))) {
     await pause();
     if (!aktuell()) return;
     t.push(fallZeile(stand, f));
   }
   if (aktuell()) melde("tabelle", t);
+}
+/** Danach, ebenfalls in Schritten: melde("sicher", …) mit der Entnahme, die in 9 von 10 Verläufen hält. */
+export async function sicherSchrittweise(stand, melde, aktuell = () => true, pause = () => new Promise((fertig) => setTimeout(fertig, 0))) {
+  const sicher = await sichereEntnahme(stand, { weiter: async () => { await pause(); return aktuell(); } });
+  if (sicher && aktuell()) melde("sicher", sicher);
 }
