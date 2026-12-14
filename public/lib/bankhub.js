@@ -109,27 +109,40 @@ export function mitBankhub(stand, hub, auswahl) {
  * nicht bei Überweisungen zwischen gewählten Konten (IBAN der Gegenseite), an Konten, die nur vom Surface kommen
  * (letzte vier Ziffern), bei eingehenden Erträgen (Zinsen, Ausschüttungen), bei Wertpapiergeschäften (Stichwörter) und
  * bei Buchungen, die als keine Entnahme markiert sind.
- * art(u): null (nicht gewählt oder ohne Betrag), "umbuchung", "anSurface", "wertpapier", "markiert" oder "zaehlt".
+ * art(u): null (nicht gewählt oder ohne Betrag), "umbuchung", "anSurface", "ertrag", "wertpapier", "intern", "markiert"
+ * oder "zaehlt".
+ * Der Nutzer kann die Zuordnung berichtigen; das geht jeder Regel vor:
+ *   zuordnung: { Kennung der Buchung: "ertrag" (Eingang ist Zins, Dividende, Ausschüttung) | "fluss" (geht nach außen
+ *              oder kommt von außen) | "intern" (bleibt im gemessenen Vermögen, zählt nicht) }
+ *   ertragVon: Kennungen von Gegenseiten (quelleVon), deren Eingänge immer Ertrag sind
+ * fest(u): Die Buchung ist vom Nutzer als Ertrag bestimmt (dann ohne Prüfung der Größe).
  */
-export function regeln(daten, { auswahl = [], surfaceNr = [], ausgenommen = [] } = {}) {
+export const quelleVon = (u) => kennung(String(u?.gegenpartei?.name ?? "").toLowerCase().replace(/\s+/g, " ").trim());
+export function regeln(daten, { auswahl = [], surfaceNr = [], ausgenommen = [], zuordnung = {}, ertragVon = [] } = {}) {
   const alle = daten?.konten ?? [], gewaehlt = new Set(auswahl);
   const nachId = new Map(alle.map((k) => [k.konto_id, k]));
   const nachIban = new Map(alle.filter((k) => k.iban).map((k) => [ibanNorm(k.iban), k]));
   const ibanGewaehlt = new Set(alle.filter((k) => gewaehlt.has(k.konto_id) && k.iban).map((k) => ibanNorm(k.iban)));
-  const surface = new Set(surfaceNr), aus = new Set(ausgenommen);
+  const surface = new Set(surfaceNr), aus = new Set(ausgenommen), hand = zuordnung ?? {}, quellen = new Set(ertragVon ?? []);
   const text = (k) => (k ? `${k.bank} ${nrVon(k.iban)}`.trim() : "");
+  const vonQuelle = (u) => u.richtung === "eingang" && quellen.size > 0 && quellen.has(quelleVon(u));
+  const fest = (u) => (hand[u.id] === "ertrag" && u.richtung === "eingang") || (!hand[u.id] && vonQuelle(u));
   const art = (u) => {
     if (!gewaehlt.has(u.konto_id) || !Number.isFinite(Number(u.betrag))) return null;
+    const h = hand[u.id];
+    if (h === "intern") return "intern";
+    if (h === "ertrag" && u.richtung === "eingang") return "ertrag";
+    if (h === "fluss") return aus.has(u.id) ? "markiert" : "zaehlt";
     const gi = ibanNorm(u.gegenpartei?.iban);
     if (gi && ibanGewaehlt.has(gi)) return "umbuchung";
     if (gi && !nachIban.has(gi) && surface.has(nrVon(gi))) return "anSurface";
     const t = buchungsText(u);
-    if (u.richtung === "eingang" && ERTRAG.test(t) && !HANDEL.test(t)) return "ertrag";
+    if (vonQuelle(u) || (u.richtung === "eingang" && ERTRAG.test(t) && !HANDEL.test(t))) return "ertrag";
     if (WERTPAPIER.test(t)) return "wertpapier";
     if (aus.has(u.id)) return "markiert";
     return "zaehlt";
   };
-  return { nachId, nachIban, text, art };
+  return { nachId, nachIban, text, art, fest };
 }
 
 /**
@@ -138,9 +151,9 @@ export function regeln(daten, { auswahl = [], surfaceNr = [], ausgenommen = [] }
  * Gezählt wird im Jahr von heute. Reichen die Buchungen ins Vorjahr, beginnt die Zählung am 1. Januar, sonst mit der
  * ersten Buchung der gewählten Konten; dieser Tag steht immer darin (auch mit 0).
  */
-export function hubTage(daten, { auswahl = [], surfaceNr = [], ausgenommen = [], heute } = {}) {
+export function hubTage(daten, { auswahl = [], surfaceNr = [], ausgenommen = [], heute, zuordnung = {}, ertragVon = [] } = {}) {
   const j0 = `${String(heute).slice(0, 4)}-01-01`;
-  const { art } = regeln(daten, { auswahl, surfaceNr, ausgenommen });
+  const { art } = regeln(daten, { auswahl, surfaceNr, ausgenommen, zuordnung, ertragVon });
   const zaehlung = { quelle: "bankhub", buchungen: 0, umbuchungen: 0, anSurface: 0, wertpapiere: 0, ertraege: 0, markiert: 0, dubletten: 0 };
   const nachTag = new Map();
   let erster = null;
@@ -150,7 +163,7 @@ export function hubTage(daten, { auswahl = [], surfaceNr = [], ausgenommen = [],
     if (a === null) continue;
     if (!erster || u.buchungstag < erster) erster = u.buchungstag < j0 ? j0 : u.buchungstag;
     if (u.buchungstag < j0) continue;
-    if (a !== "zaehlt") { zaehlung[{ umbuchung: "umbuchungen", anSurface: "anSurface", wertpapier: "wertpapiere", ertrag: "ertraege", markiert: "markiert" }[a]]++; continue; }
+    if (a !== "zaehlt") { zaehlung[{ umbuchung: "umbuchungen", intern: "umbuchungen", anSurface: "anSurface", wertpapier: "wertpapiere", ertrag: "ertraege", markiert: "markiert" }[a]]++; continue; }
     zaehlung.buchungen++;
     const t = nachTag.get(u.buchungstag) ?? { d: u.buchungstag, raus: 0, rein: 0 }, betrag = Math.abs(Number(u.betrag));
     if (u.richtung === "ausgang") t.raus += betrag; else t.rein += betrag;
@@ -181,9 +194,9 @@ function kennung(text) {
  * seit: Tag, ab dem die Buchungen geladen sind. Liegt der vorige Punkt davor oder haben sich die gemessenen Konten
  * geändert, beginnt die Messung mit diesem Punkt neu (neu: 1). Ergebnis ohne IBANs und ohne Texte.
  */
-export function messpunkt(stand, daten, { auswahl = [], surfaceNr = [], vorher = null, seit = null, heute = null } = {}) {
+export function messpunkt(stand, daten, { auswahl = [], surfaceNr = [], vorher = null, seit = null, heute = null, zuordnung = {}, ertragVon = [] } = {}) {
   const d = String(stand.heute).slice(0, 10), bis = heute && heute > d ? heute : d;
-  const { art } = regeln(daten, { auswahl, surfaceNr, ausgenommen: [] });
+  const { art, fest } = regeln(daten, { auswahl, surfaceNr, ausgenommen: [], zuordnung, ertragVon });
   const pos = {}, wkn = new Map();
   let dep = 0;
   for (const depot of stand.depots ?? []) for (const p of depot.positionen ?? []) {
@@ -218,7 +231,7 @@ export function messpunkt(stand, daten, { auswahl = [], surfaceNr = [], vorher =
       const wertVorher = isin ? vorher.pos?.[isin]?.[1] ?? 0 : 0;
       if (isin && wertVorher > 0 && b <= 0.15 * wertVorher) aus[isin] = cent((aus[isin] ?? 0) + b);
       else if (!isin && /zins/i.test(text) && b <= 0.02 * Math.max(0, vorher.kon ?? 0)) zins += b;
-      else if (b <= ERTRAG_HOECHSTENS * Math.max(0, (vorher.dep ?? 0) + (vorher.kon ?? 0))) ausOhne += b;
+      else if (fest(u) || b <= ERTRAG_HOECHSTENS * Math.max(0, (vorher.dep ?? 0) + (vorher.kon ?? 0))) ausOhne += b;
       else nf -= b;
     }
   }
@@ -242,24 +255,33 @@ const ERTRAG_HOECHSTENS = 0.05;
  * Ergebnis: { von, bis, tage, start, ende, zu, ab, ertraege (erkannte Zinsen und Ausschüttungen, im Gewinn enthalten),
  * gewinn, kapital, rendite (null, wenn nicht rechenbar), buchungen,
  * ersteBuchung (früheste geladene Buchung der gewählten Konten: liegt sie deutlich nach von, fehlen Geldflüsse) }.
- * einzeln: dazu liste { zu, ab, ertraege } mit den einzelnen Buchungen (Tag, Betrag, Konto, Gegenseite, Zweck), nach
- * Tag geordnet. Die Liste ist nur zum Ansehen auf dem Gerät gedacht und wird nirgends abgelegt.
+ * zuordnung, ertragVon: Berichtigungen des Nutzers (siehe regeln).
+ * einzeln: dazu liste { zu, ab, ertraege, intern } mit den einzelnen Buchungen (Kennung, Tag, Betrag, Konto, Gegenseite,
+ * Zweck, hand: Zuordnung von Hand, regel: Ertrag nach Gegenseite, quelle: Kennung der Gegenseite), nach Tag geordnet;
+ * intern enthält nur, was der Nutzer selbst so zugeordnet hat. Dazu quellen: die Gegenseiten, deren Eingänge als
+ * Ertrag gelten, mit Namen, soweit eine Buchung ihn zeigt. Die Liste ist nur zum Ansehen auf dem Gerät gedacht und
+ * wird nirgends abgelegt.
  */
-export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = [], einzeln = false } = {}) {
+export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = [], einzeln = false, zuordnung = {}, ertragVon = [] } = {}) {
   const T = tageZwischen(start.d, ende.d);
   if (!(T > 0) || !(start.wert > 0)) return null;
-  const { art, nachId, nachIban, text } = regeln(daten, { auswahl, surfaceNr, ausgenommen: [] });
-  const liste = einzeln ? { zu: [], ab: [], ertraege: [] } : null;
-  const eintrag = (u, b) => { const eigen = nachIban.get(ibanNorm(u.gegenpartei?.iban));
-    return { tag: u.buchungstag, betrag: cent(b), konto: text(nachId.get(u.konto_id)), wer: (eigen ? text(eigen) : u.gegenpartei?.name) || "ohne Angabe", zweck: String(u.verwendungszweck ?? "").replace(/\s+/g, " ").trim().slice(0, 90) }; };
+  const { art, fest, nachId, nachIban, text } = regeln(daten, { auswahl, surfaceNr, ausgenommen: [], zuordnung, ertragVon });
+  const liste = einzeln ? { zu: [], ab: [], ertraege: [], intern: [] } : null, quellen = new Map((ertragVon ?? []).map((q) => [q, { quelle: q, wer: null, anzahl: 0 }]));
+  const eintrag = (u, b) => { const eigen = nachIban.get(ibanNorm(u.gegenpartei?.iban)), hand = zuordnung?.[u.id] ?? null, q = quelleVon(u);
+    return { id: u.id, tag: u.buchungstag, betrag: cent(b), richtung: u.richtung, konto: text(nachId.get(u.konto_id)), wer: (eigen ? text(eigen) : u.gegenpartei?.name) || "ohne Angabe",
+      zweck: String(u.verwendungszweck ?? "").replace(/\s+/g, " ").trim().slice(0, 90), hand, regel: !hand && u.richtung === "eingang" && quellen.has(q), quelle: q }; };
   let zu = 0, ab = 0, gewichtet = 0, buchungen = 0, ertraege = 0, erste = null;
   for (const u of daten?.umsaetze ?? []) {
     const a = u.buchungstag ? art(u) : null, b = Math.abs(Number(u.betrag));
     if (a === null || !Number.isFinite(b)) continue;
     if (!erste || u.buchungstag < erste) erste = u.buchungstag;
     if (u.buchungstag <= start.d || u.buchungstag > ende.d) continue;
-    const f = a === "zaehlt" ? (u.richtung === "ausgang" ? b : -b) : a === "ertrag" && b > ERTRAG_HOECHSTENS * start.wert ? -b : 0; // hinaus positiv
-    if (!f) { if (a === "ertrag") { ertraege += b; liste?.ertraege.push(eintrag(u, b)); } continue; }
+    const f = a === "zaehlt" ? (u.richtung === "ausgang" ? b : -b) : a === "ertrag" && !fest(u) && b > ERTRAG_HOECHSTENS * start.wert ? -b : 0; // hinaus positiv
+    if (liste && u.richtung === "eingang" && quellen.has(quelleVon(u))) { const q = quellen.get(quelleVon(u)); q.anzahl++; q.wer ??= u.gegenpartei?.name || "ohne Angabe"; }
+    if (!f) {
+      if (a === "ertrag") { ertraege += b; liste?.ertraege.push(eintrag(u, b)); } else if (a === "intern") liste?.intern.push(eintrag(u, b));
+      continue;
+    }
     buchungen++;
     if (f > 0) ab += f; else zu -= f;
     liste?.[f > 0 ? "ab" : "zu"].push(eintrag(u, b));
@@ -267,7 +289,7 @@ export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = []
   }
   const gewinn = ende.wert - start.wert + ab - zu, kapital = start.wert - gewichtet;
   if (liste) for (const l of Object.values(liste)) l.sort((x, y) => x.tag.localeCompare(y.tag) || y.betrag - x.betrag);
-  return { ...(liste ? { liste } : {}), von: start.d, bis: ende.d, tage: T, start: cent(start.wert), ende: cent(ende.wert), zu: cent(zu), ab: cent(ab), ertraege: cent(ertraege), gewinn: cent(gewinn), kapital: cent(kapital),
+  return { ...(liste ? { liste, quellen: [...quellen.values()] } : {}), von: start.d, bis: ende.d, tage: T, start: cent(start.wert), ende: cent(ende.wert), zu: cent(zu), ab: cent(ab), ertraege: cent(ertraege), gewinn: cent(gewinn), kapital: cent(kapital),
     rendite: kapital > 0 ? gewinn / kapital : null, buchungen, ersteBuchung: erste };
 }
 
@@ -278,12 +300,12 @@ export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = []
  * geladen sind (geladenSeit); sonst bleibt das letzte Ergebnis stehen (jahreAlt), solange der Startwert derselbe ist.
  * Beim laufenden Jahr steht als Probe dabei, welche Kontostände sich für den Stichtag zurückrechnen lassen.
  */
-export function jahreMitStart(daten, { start = {}, jahreAlt = {}, punkt, auswahl = [], surfaceNr = [], geladenSeit = null, konten = [], heute = null } = {}) {
+export function jahreMitStart(daten, { start = {}, jahreAlt = {}, punkt, auswahl = [], surfaceNr = [], geladenSeit = null, konten = [], heute = null, zuordnung = {}, ertragVon = [] } = {}) {
   const jahre = {}, jetzt = Number(String(punkt.d).slice(0, 4));
   for (const j of Object.keys(start).sort()) {
     const s = start[j], n = start[String(Number(j) + 1)];
     const ende = n ? { d: n.d, wert: n.wert } : Number(j) === jetzt ? { d: punkt.d, wert: punkt.dep + punkt.kon } : null;
-    const r = ende && (!geladenSeit || s.d >= geladenSeit) ? jahresrendite(daten, { start: s, ende, auswahl, surfaceNr }) : null;
+    const r = ende && (!geladenSeit || s.d >= geladenSeit) ? jahresrendite(daten, { start: s, ende, auswahl, surfaceNr, zuordnung, ertragVon }) : null;
     if (r) jahre[j] = { ...r, ...(n ? { fest: 1 } : { probe: kontenAm(daten, konten, s.d, heute) }) };
     else if (jahreAlt[j] && jahreAlt[j].von === s.d && jahreAlt[j].start === cent(s.wert)) jahre[j] = jahreAlt[j];
   }
@@ -314,8 +336,8 @@ export function kontenAm(daten, konten, d, heute) {
  * gehören zum Vermögen; eine Überweisung dorthin bleibt im Vermögen und zählt nicht (erkannt an den letzten vier Ziffern).
  * Ergebnis ohne IBANs; Namen der Empfänger nur bei Abflüssen an fremde Konten (zum Ansehen auf dem Gerät).
  */
-export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr, heute, tage = [], surfaceNr = [], ausgenommen = [] } = {}) {
-  const { nachId, nachIban, text, art } = regeln(daten, { auswahl, surfaceNr, ausgenommen });
+export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr, heute, tage = [], surfaceNr = [], ausgenommen = [], zuordnung = {}, ertragVon = [] } = {}) {
+  const { nachId, nachIban, text, art } = regeln(daten, { auswahl, surfaceNr, ausgenommen, zuordnung, ertragVon });
   const j = String(jahr), bisMonat = Number(String(heute).slice(5, 7));
   const monate = Array.from({ length: bisMonat }, (_, i) => ({ monat: `${j}-${String(i + 1).padStart(2, "0")}`, bisher: 0, abfluss: 0, weg: 0, andere: 0 }));
   for (const t of tage ?? []) if (String(t.d).startsWith(j) && t.d <= heute && monate[Number(t.d.slice(5, 7)) - 1]) monate[Number(t.d.slice(5, 7)) - 1].bisher += t.raus ?? 0;
@@ -328,7 +350,7 @@ export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr,
     if (a === null) continue;
     const gi = ibanNorm(u.gegenpartei?.iban), betrag = Math.abs(Number(u.betrag));
     const ziel = gi ? nachIban.get(gi) ?? null : null, anText = ziel ? text(ziel) : u.gegenpartei?.name || "Empfänger ohne Angabe";
-    if (a === "umbuchung") { zaehlung.umbuchungen++; continue; }
+    if (a === "umbuchung" || a === "intern") { zaehlung.umbuchungen++; continue; }
     if (a === "anSurface") { zaehlung.anSurface++; continue; }
     if (a === "wertpapier") { zaehlung.wertpapiere++; continue; }
     if (a === "markiert") { zaehlung.markiert++; markiert.push({ id: u.id, tag: u.buchungstag, betrag: cent(betrag), vonText: text(nachId.get(u.konto_id)), anText }); continue; }

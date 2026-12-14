@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { auswertung, fuegeEin, duenne, vorgaenger, tageZwischen, VOLL_TAGE, JAHRESWERT_AB } from "../public/lib/messung.js";
-import { messpunkt, mitBankhub, hubKonten, regeln, jahresrendite, jahreMitStart, kontenAm } from "../public/lib/bankhub.js";
+import { messpunkt, mitBankhub, hubKonten, regeln, jahresrendite, jahreMitStart, kontenAm, quelleVon, hubTage, entnahmeWege } from "../public/lib/bankhub.js";
 import { wirksam, mitStand, vorhersage, vorhersageFluessig } from "../public/lib/plan.js";
 import { rechne } from "../public/lib/rechnung.js";
 import { erreichteRenditen, faelle, sichereEntnahme, verlaeufe } from "../public/lib/zufall.js";
@@ -211,8 +211,8 @@ test("Gesamtrendite eines Jahres: Gewinn aus Start, Ende und Geldflüssen; Rendi
   // die einzelnen Buchungen dahinter (nur auf Wunsch): nach Tag, mit Konto und Gegenseite, ohne IBAN; im normalen Ergebnis nicht
   assert.equal("liste" in r, false);
   const e = jahresrendite(hubDaten(), { start: { d: "2025-12-31", wert: 210000 }, ende: { d: "2026-12-07", wert: 190000 }, auswahl: [ID.a, ID.b, ID.c], surfaceNr: ["…0055"], einzeln: true });
-  assert.deepEqual([e.liste.zu.length, e.liste.ab.length, e.liste.ertraege.length], [0, 15, 1]); nahe(e.liste.ab.reduce((s, b) => s + b.betrag, 0), e.ab, "Summe der Abflüsse", 0.005);
-  assert.ok(e.liste.ab.every((b, i) => i === 0 || b.tag >= e.liste.ab[i - 1].tag), "nach Tag geordnet"); assert.deepEqual(Object.keys(e.liste.ab[0]), ["tag", "betrag", "konto", "wer", "zweck"]);
+  assert.deepEqual([e.liste.zu.length, e.liste.ab.length, e.liste.ertraege.length, e.liste.intern.length], [0, 15, 1, 0]); assert.deepEqual(e.quellen, []); nahe(e.liste.ab.reduce((s, b) => s + b.betrag, 0), e.ab, "Summe der Abflüsse", 0.005);
+  assert.ok(e.liste.ab.every((b, i) => i === 0 || b.tag >= e.liste.ab[i - 1].tag), "nach Tag geordnet"); assert.deepEqual(Object.keys(e.liste.ab[0]), ["id", "tag", "betrag", "richtung", "konto", "wer", "zweck", "hand", "regel", "quelle"]);
   const auto = e.liste.ab.find((b) => b.betrag === 12000); assert.deepEqual([auto.tag, auto.wer, auto.zweck], ["2026-08-20", "Autohaus Muster", "Rechnung 4711"]); assert.ok(/…\d{4}$/.test(auto.konto), `Konto mit letzten vier Ziffern: ${auto.konto}`);
   assert.deepEqual([e.liste.ertraege[0].betrag, e.liste.ertraege[0].zweck], [200, "Dividende"]); assert.ok(!/DE00\d{6}/.test(JSON.stringify(e.liste)), "keine IBAN in der Liste");
   nahe(e.rendite, r.rendite, "dieselbe Rendite mit und ohne Liste", 1e-12);
@@ -249,4 +249,48 @@ test("Jahre mit Startwert: laufendes Jahr bis zum Messpunkt, abgeschlossen mit d
   const r = rechne({ ...muster(), messung: [], messungStart: zwei, messungJahre: jahreMitStart(d, { ...basis, start: zwei, punkt: { d: "2027-01-10", dep: 290000, kon: 105000 } }) });
   assert.deepEqual(r.jahresrenditen.map((x) => x.jahr), [2027, 2026]); assert.equal(r.jahresrenditen[0].proJahr, null); nahe(r.jahresrenditen[1].proJahr, Math.pow(1 + r.jahresrenditen[1].rendite, 365.25 / 366) - 1, "pro Jahr");
   assert.deepEqual(r.startwerte, zwei); assert.deepEqual(rechne(muster()).jahresrenditen, []);
+});
+
+test("Zuordnung berichtigen: einzelne Buchung als Ertrag, Geldfluss oder intern; Eingänge einer Gegenseite als Ertrag", () => {
+  // drei Eingänge ohne erkennbares Stichwort (in Wahrheit Ausschüttungen) und ein echter Zufluss
+  const d = hubDaten(), vorlage = d.umsaetze.find((u) => u.verwendungszweck === "Dividende");
+  const ein = (id, tag, betrag, name, zweck) => ({ ...vorlage, id, buchungstag: tag, valuta: tag, betrag: String(betrag), gegenpartei: { name, iban: null }, verwendungszweck: zweck });
+  d.umsaetze.push(ein("m-g1", "2026-02-10", 310, "Muster Fondsgesellschaft", "Gutschrift 0815"), ein("m-g2", "2026-05-11", 325, "Muster  FONDSGESELLSCHAFT", "Gutschrift 0816"),
+    ein("m-g3", "2026-08-10", 340, "Muster Fondsgesellschaft", "Gutschrift 0817"), ein("m-z1", "2026-04-01", 25000, "Max Muster", "Einzahlung"));
+  const basis = { start: { d: "2025-12-31", wert: 420000 }, ende: { d: "2026-12-07", wert: 410000 }, auswahl: [ID.a, ID.b, ID.c], surfaceNr: ["…0055"] };
+  const ohne = jahresrendite(d, { ...basis, einzeln: true });
+  assert.deepEqual([ohne.zu, ohne.ertraege, ohne.liste.zu.length], [310 + 325 + 340 + 25000, 200, 4], "ohne Berichtigung zählen alle vier als Zufluss");
+  // einzeln als Ertrag: kein Zufluss mehr, der Gewinn steigt um den Betrag
+  let r = jahresrendite(d, { ...basis, einzeln: true, zuordnung: { "m-g1": "ertrag" } });
+  assert.deepEqual([r.zu, r.ertraege, r.liste.zu.length, r.liste.ertraege.length], [325 + 340 + 25000, 510, 3, 2]); nahe(r.gewinn - ohne.gewinn, 310, "Gewinn", 0.005);
+  assert.equal(r.liste.ertraege.find((b) => b.id === "m-g1").hand, "ertrag"); assert.ok(r.rendite > ohne.rendite);
+  // alle Eingänge der Gegenseite als Ertrag (Schreibweise egal); der echte Zufluss bleibt
+  const q = quelleVon(d.umsaetze.find((u) => u.id === "m-g1")); assert.equal(q, quelleVon({ gegenpartei: { name: " muster   fondsgesellschaft " } })); assert.notEqual(q, quelleVon({ gegenpartei: { name: "Max Muster" } }));
+  r = jahresrendite(d, { ...basis, einzeln: true, ertragVon: [q] });
+  assert.deepEqual([r.zu, r.ertraege, r.liste.zu.map((b) => b.id)], [25000, 200 + 975, ["m-z1"]]); assert.deepEqual(r.quellen, [{ quelle: q, wer: "Muster Fondsgesellschaft", anzahl: 3 }]);
+  assert.ok(r.liste.ertraege.filter((b) => b.regel).length === 3 && r.liste.ertraege.every((b) => !b.hand));
+  // eine davon doch als Zufluss (von Hand geht der Regel vor), eine Regel ohne Buchung im Zeitraum bleibt sichtbar
+  r = jahresrendite(d, { ...basis, einzeln: true, ertragVon: [q, "anders"], zuordnung: { "m-g2": "fluss" } });
+  assert.deepEqual([r.zu, r.ertraege], [25000 + 325, 200 + 310 + 340]); assert.deepEqual(r.quellen.map((x) => [x.wer, x.anzahl]), [["Muster Fondsgesellschaft", 3], [null, 0]]);
+  // ein großer Eingang, vom Nutzer als Ertrag bestimmt: gilt trotz der Größe; ohne Bestimmung wäre er Geld von außen
+  r = jahresrendite(d, { ...basis, zuordnung: { "m-z1": "ertrag" } }); assert.deepEqual([r.zu, r.ertraege], [975, 25200]);
+  // „zählt nicht“: weder Fluss noch Ertrag, einzeln aufgeführt; für Abflüsse genauso; „Dividende“ als Zufluss
+  r = jahresrendite(d, { ...basis, einzeln: true, zuordnung: { "m-z1": "intern", "m-g1": "intern", [vorlage.id]: "fluss" } });
+  assert.deepEqual([r.zu, r.ertraege, r.liste.intern.map((b) => b.id)], [325 + 340 + 200, 0, ["m-g1", "m-z1"]]);
+  const auto = d.umsaetze.find((u) => u.verwendungszweck === "Rechnung 4711");
+  r = jahresrendite(d, { ...basis, einzeln: true, zuordnung: { [auto.id]: "intern" } }); nahe(ohne.ab - r.ab, 12000, "Abfluss zählt nicht mehr", 0.005); assert.deepEqual(r.liste.intern.map((b) => [b.id, b.richtung]), [[auto.id, "ausgang"]]);
+  assert.equal(jahresrendite(d, { ...basis, zuordnung: { [auto.id]: "ertrag" } }).ab, ohne.ab, "ein Abfluss kann kein Ertrag sein");
+  // dieselbe Berichtigung gilt für die Entnahmen (Tagessummen, Prüfung) und für den Messpunkt
+  const opt = { auswahl: basis.auswahl, surfaceNr: basis.surfaceNr, heute: "2026-12-07" };
+  let t = hubTage(d, opt); nahe(t.tage.reduce((s, x) => s + x.rein, 0), 25975, "ohne Berichtigung als Zufluss", 0.005);
+  t = hubTage(d, { ...opt, ertragVon: [q], zuordnung: { [auto.id]: "intern" } });
+  nahe(t.tage.reduce((s, x) => s + x.rein, 0), 25000, "Ausschüttungen sind kein Zufluss", 0.005); nahe(t.tage.reduce((s, x) => s + x.raus, 0), 48589.9 - 12000, "der interne Abfluss ist keine Entnahme", 0.005);
+  assert.deepEqual([t.zaehlung.ertraege, t.zaehlung.umbuchungen], [4, 2]);
+  nahe(entnahmeWege(d, { ...opt, jahr: 2026, zuordnung: { [auto.id]: "intern" } }).summe.abfluss, 48589.9 - 12000, "Prüfung", 0.005);
+  const st = wirksam(mitBankhub(muster(), hubKonten(d), basis.auswahl), muster().plan), p0 = { ...messpunkt(st, d, { ...opt }), d: "2025-12-31", neu: undefined };
+  const p1 = messpunkt(st, d, { ...opt, vorher: p0, seit: "2025-12-01" }), p2 = messpunkt(st, d, { ...opt, vorher: p0, seit: "2025-12-01", ertragVon: [q], zuordnung: { "m-z1": "ertrag" } });
+  nahe(p1.nf - p2.nf, -(975 + 25000), "im Messpunkt: keine Zuflüsse mehr", 0.005); nahe((p2.ausOhne ?? 0) - (p1.ausOhne ?? 0), 975 + 25000, "sondern Ertrag ohne Klasse (auch der große, weil vom Nutzer bestimmt)", 0.005);
+  // die Regeln selbst
+  const { art, fest } = regeln(d, { auswahl: basis.auswahl, ertragVon: [q], zuordnung: { "m-g3": "intern", "m-z1": "ertrag" } }), u = (id) => d.umsaetze.find((x) => x.id === id);
+  assert.deepEqual([art(u("m-g1")), fest(u("m-g1")), art(u("m-g3")), fest(u("m-g3")), art(u("m-z1")), fest(u("m-z1")), fest(vorlage)], ["ertrag", true, "intern", false, "ertrag", true, false]);
 });

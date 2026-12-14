@@ -12,7 +12,7 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 2.6 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 2.7 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Banken (Konten und Depots)
@@ -83,7 +83,12 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     zum Stichtag, zurückgerechnet aus dem heutigen Stand und allen Buchungen seither, und sie warnt, wenn die
     Buchungen im Hub erst deutlich nach dem Stichtag beginnen. „Buchungen zeigen“ listet die einzelnen Zuflüsse,
     Abflüsse und erkannten Erträge zum Abgleich mit dem Kontoauszug; die Liste entsteht aus den geladenen Buchungen
-    und steht nur auf dem Bildschirm.
+    und steht nur auf dem Bildschirm. Dort lässt sich die Zuordnung berichtigen: eine Buchung als Ertrag („Ist
+    Ertrag“), als Geldfluss („Ist Zufluss“) oder als intern („Zählt nicht“), und alle Eingänge einer Gegenseite auf
+    einmal als Ertrag (eine Regel, die auch für künftige Buchungen gilt). Die Berichtigung geht jeder automatischen
+    Regel vor und gilt überall, wo Buchungen zählen (Gesamtrendite, Messpunkte, Entnahmen). Gespeichert werden in der
+    Messung nur Kennungen: die der Buchung (`zuordnung`) und ein Kürzel der Gegenseite (`ertragVon`), keine Namen und
+    keine Texte.
   - **Rückkopplung:** „Was wäre, wenn“ bekommt ab 180 gemessenen Tagen den Fall „Renditen wie erreicht“. Unter
     Reichweite steht neben dem Betrag, der ohne Lücke möglich ist, die Entnahme, die in 9 von 10 Verläufen hält
     (größter gleichbleibender Betrag zum Leben, bei dem das Vermögen in 90 % von 1.000 Verläufen nicht aufgebraucht wird).

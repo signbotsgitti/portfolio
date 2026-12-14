@@ -241,7 +241,7 @@ function htmlGesamtrendite(r) {
     const probe = (x.probe ?? []).map((k) => `<li><span class="name">${esc(k.name)}<span class="unter">${esc([k.bank, k.nr].filter(Boolean).join(", "))}</span></span><span class="wert">${betrag(k.saldo)} €</span></li>`).join("");
     jetzt = `<h3>Gesamtrendite ${jahr} bisher</h3>
       <div class="trio" data-jahr-rendite="${jahr}"><div><p class="was">Rendite</p><p class="wie ${x.rendite === null ? "" : vz(x.rendite)}">${x.rendite === null ? "–" : prozentVz(x.rendite)}</p></div>
-        <div><p class="was">Gewinn in €</p><p class="wie ${vz(x.gewinn)}">${zahl(x.gewinn)}</p></div>
+        <div><p class="was">Gewinn</p><p class="wie ${vz(x.gewinn)}">${zahl(x.gewinn)}</p></div>
         <div><p class="was">Tage</p><p class="wie">${x.tage}</p></div></div>
       <dl class="angaben" data-jahr-angaben><div><dt>Startwert am ${datum(x.von)}</dt><dd>${eur(x.start)}</dd></div>
         <div><dt>Zuflüsse von außen</dt><dd>${eur(x.zu)}</dd></div>
@@ -267,20 +267,35 @@ function htmlGesamtrendite(r) {
 /**
  * Die einzelnen Buchungen hinter der Gesamtrendite eines Jahres (aus jahresrendite mit einzeln: true): Zuflüsse von außen,
  * Abflüsse und die als Ertrag erkannten Eingänge. Zum Abgleich mit dem Kontoauszug; steht nur auf dem Bildschirm.
+ * Jede Buchung lässt sich umhängen (Ertrag, Geldfluss, zählt nicht); bei mehreren Eingängen derselben Gegenseite geht
+ * das auch für alle auf einmal, als Regel, die für künftige Buchungen weiter gilt.
  */
 export function htmlJahrBuchungen(x) {
   if (!x?.liste) return `<p class="klein">Die Buchungen sind gerade nicht geladen. Sobald der Bank-Hub erreichbar ist, bitte noch einmal versuchen.</p>`;
   const MAX = 80, tag = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
-  const gruppe = (name, titel, l, summe, leer) => {
-    if (!l.length) return `<h3>${titel}</h3><p class="klein" data-buchungen="${name}">${leer}</p>`;
-    const zeilen = l.slice(0, MAX).map((b) => `<tr><td>${tag(b.tag)} ${esc(b.wer)}<span class="unter">${esc([b.konto, b.zweck].filter(Boolean).join(" · "))}</span></td><td class="r">${zahl(b.betrag)}</td></tr>`).join("");
-    return `<h3>${titel}</h3><table class="tab eng" data-buchungen="${name}"><tbody>${zeilen}</tbody><tfoot><tr class="summe"><td>${l.length} ${l.length === 1 ? "Buchung" : "Buchungen"}</td><td class="r">${zahl(summe)}</td></tr></tfoot></table>
+  const knopf = (art, text, b) => `<button class="textknopf" type="button" data-akt="buchung-art" data-id="${esc(b.id)}" data-art="${art}" aria-label="${esc(`${text}: ${tag(b.tag)} ${b.wer}, ${zahl(b.betrag)} €`)}">${text}</button>`;
+  const KNOEPFE = { zu: [["ertrag", "Ist Ertrag"], ["intern", "Zählt nicht"]], ab: [["intern", "Zählt nicht"]], ertraege: [["fluss", "Ist Zufluss"]], intern: [] };
+  const zusatz = (b) => (b.hand ? "von dir zugeordnet" : b.regel ? "nach Regel" : "");
+  const gruppe = (name, titel, l, summe, leer, davor = "") => {
+    if (!l.length) return `<h3>${titel}</h3>${davor}<p class="klein" data-buchungen="${name}">${leer}</p>`;
+    const zeilen = l.slice(0, MAX).map((b) => `<tr><td>${tag(b.tag)} ${esc(b.wer)}<span class="unter">${esc([b.konto, b.zweck, zusatz(b)].filter(Boolean).join(" · "))}</span>
+        <span class="knopfzeile">${KNOEPFE[name].map(([art, text]) => knopf(art, text, b)).join("")}${b.hand ? knopf("auto", "Zurücksetzen", b) : ""}</span></td><td class="r">${zahl(b.betrag)}</td></tr>`).join("");
+    return `<h3>${titel}</h3>${davor}<table class="tab eng" data-buchungen="${name}"><tbody>${zeilen}</tbody>${summe === null ? "" : `<tfoot><tr class="summe"><td>${l.length} ${l.length === 1 ? "Buchung" : "Buchungen"}</td><td class="r">${zahl(summe)}</td></tr></tfoot>`}</table>
       ${l.length > MAX ? `<p class="klein">Gezeigt sind die ersten ${MAX}; die Summe gilt für alle.</p>` : ""}`;
   };
-  return gruppe("zu", "Zuflüsse von außen in €", x.liste.zu, x.zu, "Keine.")
+  // mehrere Zuflüsse von derselben Gegenseite: alle auf einmal als Ertrag (das gilt dann als Regel weiter)
+  const jeQuelle = new Map();
+  for (const b of x.liste.zu) if (!b.hand) { const q = jeQuelle.get(b.quelle) ?? { wer: b.wer, n: 0, summe: 0 }; q.n++; q.summe += b.betrag; jeQuelle.set(b.quelle, q); }
+  const von = (wer) => (wer === "ohne Angabe" ? "ohne Angabe der Gegenseite" : `von „${esc(wer)}“`);
+  const alle = [...jeQuelle].filter(([, q]) => q.n >= 2).sort((p, q) => q[1].n - p[1].n).slice(0, 6)
+    .map(([quelle, q]) => `<button class="textknopf" type="button" data-akt="quelle-ertrag" data-quelle="${esc(quelle)}" data-an="1">Alle ${q.n} Eingänge ${von(q.wer)} sind Ertrag (${eur(q.summe)})</button>`).join("");
+  const regeln = (x.quellen ?? []).map((q) => `<p class="klein" data-regel>Regel: Eingänge ${q.wer ? von(q.wer) : "einer Gegenseite ohne Buchung in diesem Zeitraum"} sind Ertrag${q.anzahl ? ` (${q.anzahl} ${q.anzahl === 1 ? "Buchung" : "Buchungen"})` : ""}.
+      <button class="textknopf" type="button" data-akt="quelle-ertrag" data-quelle="${esc(q.quelle)}" data-an="0">Regel aufheben</button></p>`).join("");
+  return gruppe("zu", "Zuflüsse von außen in €", x.liste.zu, x.zu, "Keine.", alle ? `<p class="knopfzeile" data-alle>${alle}</p>` : "")
     + gruppe("ab", "Entnahmen und andere Abflüsse in €", x.liste.ab, x.ab, "Keine.")
-    + gruppe("ertraege", "Zinsen und Ausschüttungen in € (Gewinn)", x.liste.ertraege, x.ertraege, "Keine erkannt.")
-    + `<p class="klein">${datum(x.von)} bis ${datum(x.bis)}, nach Buchungstag. Nicht aufgeführt, weil sie das gemessene Vermögen nicht verlassen: Überweisungen zwischen den mitzählenden Konten und Wertpapiergeschäfte. Fehlt hier ein Zufluss oder steht einer zu viel da, stimmt die Rendite nicht; sag dann Bescheid.</p>`;
+    + gruppe("ertraege", "Zinsen und Ausschüttungen in € (Gewinn)", x.liste.ertraege, x.ertraege, "Keine erkannt.", regeln)
+    + (x.liste.intern.length ? gruppe("intern", "Zählt nicht, von dir zugeordnet, in €", x.liste.intern, null, "") : "")
+    + `<p class="klein">${datum(x.von)} bis ${datum(x.bis)}, nach Buchungstag. „Ist Ertrag“: Zins, Dividende oder Ausschüttung, zählt als Gewinn. „Zählt nicht“: Das Geld bleibt im gemessenen Vermögen, etwa bei einem Wertpapiergeschäft oder einem Übertrag zwischen eigenen Konten. Die Zuordnung gilt sofort, auch für die Entnahmen, und wird ohne Namen und Texte gespeichert. Nicht aufgeführt sind Überweisungen zwischen den mitzählenden Konten und erkannte Wertpapiergeschäfte.</p>`;
 }
 
 export function htmlVermoegen(stand) {
