@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, nrVon, ortszeit } from "../public/lib/bankhub.js";
+import { hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, nrVon, ortszeit, WERTPAPIER } from "../public/lib/bankhub.js";
 import { formAusPlan, planAusForm, gleich, wirksam } from "../public/lib/plan.js";
 import { ergebnis } from "../public/lib/stand.js";
 import { muster } from "./_muster.mjs";
@@ -72,24 +72,30 @@ test("Kontostände aus dem Hub: neuerer gilt, neue Konten kommen hinzu, abgewäh
 
 test("Weg der Entnahmen: Hauptweg, andere Wege, nicht gezählte Buchungen, Vergleich mit dem Surface", () => {
   const d = hubDaten(), st = stand(), auswahl = [ID.a, ID.b, ID.c];
-  let e = entnahmeWege(d, { auswahl, jahr: 2026, heute: HEUTE, tage: st.tage });
+  let e = entnahmeWege(d, { auswahl, jahr: 2026, heute: HEUTE, tage: st.tage, surfaceNr: ["…0055"] });
   assert.equal(e.monate.length, 12);
-  assert.deepEqual(e.zaehlung, { buchungen: 15, umbuchungen: 1, wertpapiere: 1, ohneIban: 1 });
+  assert.deepEqual(e.zaehlung, { buchungen: 15, umbuchungen: 1, anSurface: 1, wertpapiere: 2, ohneIban: 1 }, "Orderabrechnung zählt als Wertpapiergeschäft");
   assert.deepEqual(e.summe.abfluss, 48589.9); assert.deepEqual([e.summe.weg, e.summe.andere], [36000, 12589.9]);
   assert.deepEqual([e.hauptweg.vonText, e.hauptweg.anText, e.hauptweg.vorgeschlagen], ["Beispielbank …0001", "Sparkasse Muster …0042", true]);
   assert.deepEqual(e.wege.map((w) => [w.vonText, w.anText, w.summe, w.anzahl]), [
     ["Beispielbank …0001", "Sparkasse Muster …0042", 36000, 12], ["Beispielbank …0002", "fremde Empfänger", 12000, 1],
     ["Beispielbank …0001", "Geschäftsbank …0077", 500, 1], ["Musterbank …0003", "fremde Empfänger", 89.9, 1]]);
   assert.deepEqual(e.andere.map((a) => [a.tag, a.betrag, a.vonText, a.anText]), [
-    ["2026-11-02", 89.9, "Musterbank …0003", "Kartenzahlung Muster"], ["2026-08-20", 12000, "Beispielbank …0002", "Autohaus Muster"], ["2026-06-15", 500, "Beispielbank …0001", "Geschäftsbank …0077"]]);
+    ["2026-08-20", 12000, "Beispielbank …0002", "Autohaus Muster"], ["2026-06-15", 500, "Beispielbank …0001", "Geschäftsbank …0077"], ["2026-11-02", 89.9, "Musterbank …0003", "Kartenzahlung Muster"]], "größte zuerst");
+  // ohne Konten vom Surface zählt die Überweisung an …0055 als anderer Weg
+  const ohne = entnahmeWege(d, { auswahl, jahr: 2026, heute: HEUTE });
+  assert.deepEqual([ohne.zaehlung.anSurface, ohne.summe.abfluss, ohne.andere[1].anText], [0, 49589.9, "Max Muster"]);
+  // gehört …0055 dagegen zu einem Hub-Konto, entscheidet die Auswahl (nicht die Ziffern)
+  const mitHub = hubDaten(); mitHub.konten.push({ ...mitHub.konten[3], konto_id: "muster-f.fff", iban: "DE00800000000000000055" });
+  assert.equal(entnahmeWege(mitHub, { auswahl, jahr: 2026, heute: HEUTE, surfaceNr: ["…0055"] }).zaehlung.anSurface, 0);
   assert.deepEqual([e.monate[7].abfluss, e.monate[7].weg, e.monate[7].andere, e.monate[11].weg], [15000, 3000, 12000, 3000], "August; Dezember nur bis heute");
   const bisher = st.tage.filter((t) => t.d.startsWith("2026")).reduce((s, t) => s + t.raus, 0);
   nahe(e.summe.bisher, bisher, "bisher gezählt (Surface)"); nahe(e.monate[0].bisher, st.tage.filter((t) => t.d.startsWith("2026-01")).reduce((s, t) => s + t.raus, 0), "Januar");
   // festgelegter Weg
-  e = entnahmeWege(d, { auswahl, von: ID.a, an: ID.e, jahr: 2026, heute: HEUTE });
+  e = entnahmeWege(d, { auswahl, von: ID.a, an: ID.e, jahr: 2026, heute: HEUTE, surfaceNr: ["…0055"] });
   assert.deepEqual([e.summe.weg, e.summe.andere, e.hauptweg.vorgeschlagen, e.andere.length], [500, 48089.9, false, 14]);
   // ohne das Tagesgeld in der Auswahl: die Umbuchung dorthin verlässt das Vermögen und zählt als anderer Weg
-  e = entnahmeWege(d, { auswahl: [ID.a, ID.c], jahr: 2026, heute: HEUTE });
+  e = entnahmeWege(d, { auswahl: [ID.a, ID.c], jahr: 2026, heute: HEUTE, surfaceNr: ["…0055"] });
   assert.deepEqual([e.zaehlung.umbuchungen, e.summe.abfluss, e.summe.weg], [0, 36000 + 5000 + 500 + 89.9, 36000]);
   assert.ok(e.andere.some((a) => a.anText === "Beispielbank …0002" && a.betrag === 5000));
   // nichts gewählt, anderes Jahr, März als heute
@@ -123,4 +129,7 @@ test("Plan: Wahl der Hub-Konten und Weg der Entnahmen hin und zurück", async ()
   // Ersatzmodul für den Testserver liefert dieselben Daten, Umsätze ab seit
   const d = await bankhubLaden({ token: "t", aes: {}, seit: "2026-12-01" });
   assert.deepEqual([d.konten.length, d.umsaetze.map((u) => u.buchungstag)], [5, ["2026-12-03", "2026-12-20"]]);
+  // Stichwörter für Wertpapiergeschäfte wie im Programm auf dem Surface, auch im Namen der Gegenseite
+  for (const t of ["Wertpapierkauf", "WP-Abrechnung 123", "ORDERABRECHNUNG", "Depotübertrag", "Effektenkauf"]) assert.ok(WERTPAPIER.test(t), t);
+  for (const t of ["Haushalt", "Miete", "Überweisung"]) assert.ok(!WERTPAPIER.test(t), t);
 });

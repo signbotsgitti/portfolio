@@ -35,6 +35,8 @@ export function hubDaten() {
     umsatz("d", "2026-03-01", -1500, { name: "Möbelhaus Muster", iban: "DE00600000000000000088" }, "Sofa"),
     umsatz("a", "2026-07-01", 200, { name: "Muster AG", iban: "DE00700000000000000066" }, "Dividende"),
     umsatz("a", "2026-12-20", -3000, haushalt, "Haushalt"), // nach heute (Muster: 7. Dezember)
+    umsatz("a", "2026-09-15", -20000, { name: "Muster Bank AG", iban: null }, "Orderabrechnung Kauf Muster ETF"), // Wertpapier, anderes Stichwort
+    umsatz("a", "2026-10-01", -1000, { name: "Max Muster", iban: "DE00800000000000000055" }, "Übertrag"), // an ein Konto, das nur vom Surface kommt
   );
   umsaetze.sort((x, y) => x.buchungstag.localeCompare(y.buchungstag));
   return { schnittstelle: "bankhub-anbindung/1", stand: "2026-12-08T04:30:00.000Z", eingerichtet: true,

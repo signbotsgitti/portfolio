@@ -10,7 +10,7 @@ import { themenZustand } from "./lib/zustand.js";
 import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege } from "./lib/bankhub.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.3.0";
+const VERSION = "2.3.1";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -215,8 +215,11 @@ function zeigePruefung() {
   const ziel = $("[data-pruefung]");
   if (!ziel || !pruefung) return;
   const plan = planJetzt();
+  // Konten, die nur vom Surface kommen (ohne Gegenstück im Hub): Überweisungen dorthin bleiben im Vermögen
+  const zu = zuordnen(S.hub?.konten, S.stand?.konten), zugeordnet = new Set([...zu.values()].map((m) => m.konto).filter(Boolean));
+  const surfaceNr = (S.stand?.konten ?? []).filter((k) => !zugeordnet.has(k) && k.nr).map((k) => k.nr);
   ziel.innerHTML = htmlPruefung(entnahmeWege(pruefung.daten, { auswahl: hubAuswahl(plan), von: plan?.bankhub?.von, an: plan?.bankhub?.an,
-    jahr: pruefung.jahr, heute: heute(), tage: S.stand?.tage ?? [] }));
+    jahr: pruefung.jahr, heute: heute(), tage: S.stand?.tage ?? [], surfaceNr }));
 }
 
 function abmelden(text = null) {

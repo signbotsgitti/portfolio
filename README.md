@@ -68,7 +68,9 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     Ziffern; unter „Banken“ hat jedes Hub-Konto einen Schalter „zählt mit“ (vorbelegt: die Konten, die das Surface schon
     liefert). Ein Kontostand aus dem Hub gilt, wenn er neuer ist. Depots und Konten ohne Freigabe im Hub kommen weiter
     vom Surface, ebenso vorerst die gezählten Entnahmen. „Entnahmen prüfen“ zeigt für das laufende Jahr, von welchem
-    Konto die Entnahmen auf welches gehen, je Monat neben dem, was das Surface zählt (`public/lib/bankhub.js`).
+    Konto die Entnahmen auf welches gehen, je Monat neben dem, was das Surface zählt (`public/lib/bankhub.js`). Nicht
+    gezählt werden Überweisungen zwischen gewählten Konten oder an Konten, die nur vom Surface kommen (erkannt an den
+    letzten vier Ziffern), und Wertpapiergeschäfte (Stichwörter wie im Surface-Programm).
   - Pläne der Fassungen bis 0.8 (Alter statt Monat und Jahr) werden beim Laden umgerechnet (`alsV2` in
     `public/lib/rechnung.js`). Im Fach `plan` liegt neben dem Plan ein Abbild in der alten Form für das Programm auf
     dem Rechner.

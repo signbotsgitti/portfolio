@@ -6,8 +6,12 @@
 
 /** Adresse des Moduls; gleiche Adresse wie Tragweite (…github.io), deshalb mit script-src 'self' erlaubt. */
 export const MODUL = "/bankhub/lib/anbindung-v1.js";
-/** Wertpapiergeschäfte zählen nicht als Entnahme (wie im Bank-Hub und im Surface-Programm). */
-export const WERTPAPIER = /\b(effekten|wertpapier)/i;
+/**
+ * Wertpapiergeschäfte zählen nicht als Entnahme. Dieselben Stichwörter wie im Programm auf dem Surface (WERTPAPIER,
+ * WP-ABRECHNUNG, ORDERABRECHNUNG, DEPOT), dazu „Effekten“ wie im Bank-Hub; gesucht in Name der Gegenseite,
+ * Verwendungszweck und Buchungsart, auch mitten im Wort (wie dort).
+ */
+export const WERTPAPIER = /effekten|wertpapier|wp-abrechnung|orderabrechnung|depot/i;
 
 const cent = (x) => Math.round(x * 100) / 100;
 const ibanNorm = (x) => String(x ?? "").replace(/\s+/g, "").toUpperCase();
@@ -95,9 +99,11 @@ export function mitBankhub(stand, hub, auswahl) {
  * zwischen ihnen (erkannt an der IBAN der Gegenseite) und ohne Wertpapiergeschäfte – also das, was das Vermögen verlässt.
  * Der Hauptweg ist von -> an (Kennungen); ohne Angabe der Weg zu einem eigenen Konto mit der größten Summe (vorgeschlagen).
  * tage: Tagessummen aus dem Datenstand vom Surface (bisher gezählt), zum Vergleich je Monat.
+ * surfaceNr: letzte vier Ziffern der Konten, die nur vom Surface kommen (etwa einer Bank ohne Freigabe im Hub). Sie
+ * gehören zum Vermögen; eine Überweisung dorthin bleibt im Vermögen und zählt nicht (erkannt an den letzten vier Ziffern).
  * Ergebnis ohne IBANs; Namen der Empfänger nur bei Abflüssen an fremde Konten (zum Ansehen auf dem Gerät).
  */
-export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr, heute, tage = [] } = {}) {
+export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr, heute, tage = [], surfaceNr = [] } = {}) {
   const alle = daten?.konten ?? [], gewaehlt = new Set(auswahl);
   const nachId = new Map(alle.map((k) => [k.konto_id, k]));
   const nachIban = new Map(alle.filter((k) => k.iban).map((k) => [ibanNorm(k.iban), k]));
@@ -107,13 +113,15 @@ export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr,
   const monate = Array.from({ length: bisMonat }, (_, i) => ({ monat: `${j}-${String(i + 1).padStart(2, "0")}`, bisher: 0, abfluss: 0, weg: 0, andere: 0 }));
   for (const t of tage ?? []) if (String(t.d).startsWith(j) && t.d <= heute && monate[Number(t.d.slice(5, 7)) - 1]) monate[Number(t.d.slice(5, 7)) - 1].bisher += t.raus ?? 0;
 
-  const zaehlung = { buchungen: 0, umbuchungen: 0, wertpapiere: 0, ohneIban: 0 };
+  const zaehlung = { buchungen: 0, umbuchungen: 0, anSurface: 0, wertpapiere: 0, ohneIban: 0 };
+  const surface = new Set(surfaceNr);
   const buchungen = [];
   for (const u of daten?.umsaetze ?? []) {
     if (!gewaehlt.has(u.konto_id) || u.richtung !== "ausgang" || !String(u.buchungstag ?? "").startsWith(j) || u.buchungstag > heute) continue;
     const gi = ibanNorm(u.gegenpartei?.iban);
     if (gi && ibanGewaehlt.has(gi)) { zaehlung.umbuchungen++; continue; }
-    if (WERTPAPIER.test(u.buchungsart ?? "") || WERTPAPIER.test(u.verwendungszweck ?? "")) { zaehlung.wertpapiere++; continue; }
+    if (gi && !nachIban.has(gi) && surface.has(nrVon(gi))) { zaehlung.anSurface++; continue; }
+    if (WERTPAPIER.test(`${u.gegenpartei?.name ?? ""} ${u.verwendungszweck ?? ""} ${u.buchungsart ?? ""}`)) { zaehlung.wertpapiere++; continue; }
     const betrag = Math.abs(Number(u.betrag));
     if (!Number.isFinite(betrag)) continue;
     if (!gi) zaehlung.ohneIban++;
@@ -143,6 +151,6 @@ export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr,
   }
   for (const m of monate) for (const k of ["bisher", "abfluss", "weg", "andere"]) m[k] = cent(m[k]);
   const summe = Object.fromEntries(["bisher", "abfluss", "weg", "andere"].map((k) => [k, cent(monate.reduce((s, m) => s + m[k], 0))]));
-  andere.sort((a, b) => (a.tag < b.tag ? 1 : a.tag > b.tag ? -1 : b.betrag - a.betrag));
+  andere.sort((a, b) => b.betrag - a.betrag || (a.tag < b.tag ? 1 : a.tag > b.tag ? -1 : 0)); // größte zuerst
   return { jahr: Number(j), monate, wege: liste, hauptweg: haupt, andere, summe, zaehlung };
 }

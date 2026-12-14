@@ -169,7 +169,9 @@ export function htmlPruefung(e) {
   const wege = e.wege.map((w) => `<tr><td>${fest(w.vonText)} an ${fest(w.anText)}<span class="unter">${w.anzahl} ${w.anzahl === 1 ? "Buchung" : "Buchungen"}</span></td><td class="r">${zahl(w.summe)}</td></tr>`).join("");
   const MAX = 60, andere = e.andere.slice(0, MAX).map((a) => `<tr><td>${tagText(a.tag)}<span class="unter">${fest(a.vonText)} an ${fest(a.anText)}</span></td><td class="r">${zahl(a.betrag)}</td></tr>`).join("");
   const nicht = [e.zaehlung.umbuchungen ? `${e.zaehlung.umbuchungen} ${e.zaehlung.umbuchungen === 1 ? "Überweisung" : "Überweisungen"} zwischen den gewählten Konten` : "",
-    e.zaehlung.wertpapiere ? `${e.zaehlung.wertpapiere} ${e.zaehlung.wertpapiere === 1 ? "Wertpapiergeschäft" : "Wertpapiergeschäfte"}` : ""].filter(Boolean).join(" und ");
+    e.zaehlung.anSurface ? `${e.zaehlung.anSurface} ${e.zaehlung.anSurface === 1 ? "Überweisung" : "Überweisungen"} an Konten vom Surface` : "",
+    e.zaehlung.wertpapiere ? `${e.zaehlung.wertpapiere} ${e.zaehlung.wertpapiere === 1 ? "Wertpapiergeschäft" : "Wertpapiergeschäfte"}` : ""].filter(Boolean)
+    .join(", ").replace(/, ([^,]*)$/, " und $1");
   return `<p class="ergebnis">${fest(satz)}${h?.vorgeschlagen ? " Der Weg ist der häufigste; oben lässt er sich festlegen." : ""}</p>
     <h3>Je Monat in €</h3>
     <table class="tab eng"><thead><tr><th>Monat</th><th class="r">Surface</th><th class="r">Bank-Hub</th><th class="r">anders</th></tr></thead><tbody>${monate}</tbody>
@@ -177,7 +179,7 @@ export function htmlPruefung(e) {
     <p class="klein">„Surface“: was das Programm auf dem Surface bisher als Entnahme zählt. „Bank-Hub“: was die gewählten Konten verlassen hat. „Anders“: davon nicht auf dem Weg oben.</p>
     <h3>Wege in €</h3>
     <table class="tab eng"><tbody>${wege}</tbody></table>
-    ${andere ? `<h3>Anderer Weg, einzeln in €</h3><table class="tab eng"><tbody>${andere}</tbody></table>${e.andere.length > MAX ? `<p class="klein">Und ${e.andere.length - MAX} weitere.</p>` : ""}` : ""}
+    ${andere ? `<h3>Anderer Weg, einzeln in €, größte zuerst</h3><table class="tab eng"><tbody>${andere}</tbody></table>${e.andere.length > MAX ? `<p class="klein">Und ${e.andere.length - MAX} weitere.</p>` : ""}` : ""}
     ${nicht || e.zaehlung.ohneIban ? `<p class="klein">${[nicht ? `Nicht gezählt: ${nicht}.` : "", e.zaehlung.ohneIban ? `Bei ${e.zaehlung.ohneIban} ${e.zaehlung.ohneIban === 1 ? "Abfluss fehlt" : "Abflüssen fehlt"} die IBAN der Gegenseite (bei manchen Banken häufig); sie stehen als fremde Empfänger.` : ""].filter(Boolean).join(" ")}</p>` : ""}`;
 }
 
