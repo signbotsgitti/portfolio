@@ -6,13 +6,13 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encrypt, decrypt, toB64, fromB64, KENNWORT_LEN } from "./lib/crypto.js";
 import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, entnahmenJahr, eur, fehlbetrag, monatJahr as monatText, tageZwischen } from "./lib/stand.js";
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent, leseTag, leseZahl } from "./lib/plan.js";
-import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
+import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlJahrBuchungen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { themenZustand } from "./lib/zustand.js";
-import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage, messpunkt, jahreMitStart } from "./lib/bankhub.js";
+import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage, messpunkt, jahreMitStart, jahresrendite } from "./lib/bankhub.js";
 import { vorgaenger, fuegeEin } from "./lib/messung.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.6.0";
+const VERSION = "2.6.1";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -350,7 +350,7 @@ function zeigePruefung() {
 
 function abmelden(text = null) {
   LS.del("key"); LS.del("stand"); LS.del("plan"); LS.del("hubtage"); LS.del("messung");
-  pruefung = null; hubDaten = null; hubAbgelegt = null; messGeholt = false; hubGeladenSeit = null;
+  pruefung = null; hubDaten = null; hubAbgelegt = null; messGeholt = false; hubGeladenSeit = null; jahrBuchungen = null;
   Object.assign(S, { hub: null, hubTage: null, messung: null, messRev: 0, keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
   if (S.tab === "einstellungen") S.tab = S.vorher;
   schliesseBlatt();
@@ -557,6 +557,22 @@ function render() {
   app.innerHTML = htmlKopf() + `<main class="seite seite-${S.tab}">${inhalt}
     <p class="fuss">Rechnung mit den Annahmen aus den Einstellungen, keine Prognose und keine Anlageberatung.</p></main>` + htmlLeiste();
   zeichne();
+  zeigeJahrBuchungen();
+}
+/**
+ * Einzelne Buchungen hinter der Gesamtrendite eines Jahres zeigen (Vermögen, Wertentwicklung). Sie werden aus den geladenen
+ * Buchungen des Bank-Hubs gerechnet und stehen nur auf dem Bildschirm; abgelegt wird davon nichts.
+ */
+let jahrBuchungen = null; // das Jahr, dessen Buchungen gerade aufgeklappt sind
+function zeigeJahrBuchungen() {
+  if (S.tab !== "vermoegen") { jahrBuchungen = null; return; }
+  const ziel = jahrBuchungen === null ? null : $(`[data-jahr-buchungen="${jahrBuchungen}"]`), knopf = $('[data-akt="jahr-buchungen"]');
+  if (!ziel) { jahrBuchungen = null; return; }
+  const s = S.messung?.start?.[jahrBuchungen], j = S.messung?.jahre?.[jahrBuchungen];
+  const x = hubDaten && s && j && s.d >= hubGeladenSeit
+    ? jahresrendite(hubDaten, { start: s, ende: { d: j.bis, wert: j.ende }, auswahl: hubAuswahl(basisPlan()), surfaceNr: surfaceNr(), einzeln: true }) : null;
+  ziel.innerHTML = htmlJahrBuchungen(x);
+  if (knopf) knopf.textContent = "Buchungen ausblenden";
 }
 /** Ändert der untere Teil seine Höhe (etwa durch eine längere Meldung), zieht der freie Platz der Seite mit. */
 const untenBeobachter = typeof ResizeObserver === "function" ? new ResizeObserver(passeUntenAn) : null;
@@ -794,6 +810,10 @@ document.addEventListener("click", async (e) => {
     aktualisiereAktion();
     zeigePruefung();
     toast(akt === "keine-entnahme" ? "Als keine Entnahme markiert. Zum Übernehmen speichern." : "Zählt wieder als Entnahme. Zum Übernehmen speichern.");
+  }
+  else if (akt === "jahr-buchungen") {
+    const jahr = Number(el.dataset.jahr);
+    if (jahrBuchungen === jahr) { jahrBuchungen = null; render(); } else { jahrBuchungen = jahr; zeigeJahrBuchungen(); }
   }
   else if (akt === "entnahmen-pruefen") {
     setBeschaeftigt(true);

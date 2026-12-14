@@ -81,7 +81,9 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     Zinsen und Ausschüttungen sind Gewinn, kein Zufluss. Ein Jahr ist abgeschlossen, sobald der Startwert des
     Folgejahrs eingetragen ist; es endet dann an diesem Wert. Als Probe zeigt die App die Kontostände der Hub-Konten
     zum Stichtag, zurückgerechnet aus dem heutigen Stand und allen Buchungen seither, und sie warnt, wenn die
-    Buchungen im Hub erst deutlich nach dem Stichtag beginnen.
+    Buchungen im Hub erst deutlich nach dem Stichtag beginnen. „Buchungen zeigen“ listet die einzelnen Zuflüsse,
+    Abflüsse und erkannten Erträge zum Abgleich mit dem Kontoauszug; die Liste entsteht aus den geladenen Buchungen
+    und steht nur auf dem Bildschirm.
   - **Rückkopplung:** „Was wäre, wenn“ bekommt ab 180 gemessenen Tagen den Fall „Renditen wie erreicht“. Unter
     Reichweite steht neben dem Betrag, der ohne Lücke möglich ist, die Entnahme, die in 9 von 10 Verläufen hält
     (größter gleichbleibender Betrag zum Leben, bei dem das Vermögen in 90 % von 1.000 Verläufen nicht aufgebraucht wird).

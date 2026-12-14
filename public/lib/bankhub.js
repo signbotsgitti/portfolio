@@ -242,11 +242,16 @@ const ERTRAG_HOECHSTENS = 0.05;
  * Ergebnis: { von, bis, tage, start, ende, zu, ab, ertraege (erkannte Zinsen und Ausschüttungen, im Gewinn enthalten),
  * gewinn, kapital, rendite (null, wenn nicht rechenbar), buchungen,
  * ersteBuchung (früheste geladene Buchung der gewählten Konten: liegt sie deutlich nach von, fehlen Geldflüsse) }.
+ * einzeln: dazu liste { zu, ab, ertraege } mit den einzelnen Buchungen (Tag, Betrag, Konto, Gegenseite, Zweck), nach
+ * Tag geordnet. Die Liste ist nur zum Ansehen auf dem Gerät gedacht und wird nirgends abgelegt.
  */
-export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = [] } = {}) {
+export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = [], einzeln = false } = {}) {
   const T = tageZwischen(start.d, ende.d);
   if (!(T > 0) || !(start.wert > 0)) return null;
-  const { art } = regeln(daten, { auswahl, surfaceNr, ausgenommen: [] });
+  const { art, nachId, nachIban, text } = regeln(daten, { auswahl, surfaceNr, ausgenommen: [] });
+  const liste = einzeln ? { zu: [], ab: [], ertraege: [] } : null;
+  const eintrag = (u, b) => { const eigen = nachIban.get(ibanNorm(u.gegenpartei?.iban));
+    return { tag: u.buchungstag, betrag: cent(b), konto: text(nachId.get(u.konto_id)), wer: (eigen ? text(eigen) : u.gegenpartei?.name) || "ohne Angabe", zweck: String(u.verwendungszweck ?? "").replace(/\s+/g, " ").trim().slice(0, 90) }; };
   let zu = 0, ab = 0, gewichtet = 0, buchungen = 0, ertraege = 0, erste = null;
   for (const u of daten?.umsaetze ?? []) {
     const a = u.buchungstag ? art(u) : null, b = Math.abs(Number(u.betrag));
@@ -254,13 +259,15 @@ export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = []
     if (!erste || u.buchungstag < erste) erste = u.buchungstag;
     if (u.buchungstag <= start.d || u.buchungstag > ende.d) continue;
     const f = a === "zaehlt" ? (u.richtung === "ausgang" ? b : -b) : a === "ertrag" && b > ERTRAG_HOECHSTENS * start.wert ? -b : 0; // hinaus positiv
-    if (!f) { if (a === "ertrag") ertraege += b; continue; }
+    if (!f) { if (a === "ertrag") { ertraege += b; liste?.ertraege.push(eintrag(u, b)); } continue; }
     buchungen++;
     if (f > 0) ab += f; else zu -= f;
+    liste?.[f > 0 ? "ab" : "zu"].push(eintrag(u, b));
     gewichtet += f * (T - tageZwischen(start.d, u.buchungstag)) / T;
   }
   const gewinn = ende.wert - start.wert + ab - zu, kapital = start.wert - gewichtet;
-  return { von: start.d, bis: ende.d, tage: T, start: cent(start.wert), ende: cent(ende.wert), zu: cent(zu), ab: cent(ab), ertraege: cent(ertraege), gewinn: cent(gewinn), kapital: cent(kapital),
+  if (liste) for (const l of Object.values(liste)) l.sort((x, y) => x.tag.localeCompare(y.tag) || y.betrag - x.betrag);
+  return { ...(liste ? { liste } : {}), von: start.d, bis: ende.d, tage: T, start: cent(start.wert), ende: cent(ende.wert), zu: cent(zu), ab: cent(ab), ertraege: cent(ertraege), gewinn: cent(gewinn), kapital: cent(kapital),
     rendite: kapital > 0 ? gewinn / kapital : null, buchungen, ersteBuchung: erste };
 }
 

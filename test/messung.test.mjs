@@ -208,6 +208,14 @@ test("Gesamtrendite eines Jahres: Gewinn aus Start, Ende und Geldflüssen; Rendi
   r = jahresrendite({ ...hubDaten(), umsaetze: [...hubDaten().umsaetze] }, { start: { d: "2025-12-31", wert: 210000 }, ende: { d: "2026-12-07", wert: 190000 }, auswahl: [ID.a, ID.b, ID.c], surfaceNr: ["…0055"] });
   nahe(r.ab, 12 * 3000 + 500 + 12000 + 89.9, "wie die Prüfung der Entnahmen (48.589,90)", 0.005); assert.equal(r.zu, 0); nahe(r.gewinn, 190000 - 210000 + r.ab, "Gewinn", 0.005);
   assert.ok(r.kapital < 210000 && r.kapital > 210000 - r.ab, "gebundenes Kapital zwischen Start und Start minus Abflüsse");
+  // die einzelnen Buchungen dahinter (nur auf Wunsch): nach Tag, mit Konto und Gegenseite, ohne IBAN; im normalen Ergebnis nicht
+  assert.equal("liste" in r, false);
+  const e = jahresrendite(hubDaten(), { start: { d: "2025-12-31", wert: 210000 }, ende: { d: "2026-12-07", wert: 190000 }, auswahl: [ID.a, ID.b, ID.c], surfaceNr: ["…0055"], einzeln: true });
+  assert.deepEqual([e.liste.zu.length, e.liste.ab.length, e.liste.ertraege.length], [0, 15, 1]); nahe(e.liste.ab.reduce((s, b) => s + b.betrag, 0), e.ab, "Summe der Abflüsse", 0.005);
+  assert.ok(e.liste.ab.every((b, i) => i === 0 || b.tag >= e.liste.ab[i - 1].tag), "nach Tag geordnet"); assert.deepEqual(Object.keys(e.liste.ab[0]), ["tag", "betrag", "konto", "wer", "zweck"]);
+  const auto = e.liste.ab.find((b) => b.betrag === 12000); assert.deepEqual([auto.tag, auto.wer, auto.zweck], ["2026-08-20", "Autohaus Muster", "Rechnung 4711"]); assert.ok(/…\d{4}$/.test(auto.konto), `Konto mit letzten vier Ziffern: ${auto.konto}`);
+  assert.deepEqual([e.liste.ertraege[0].betrag, e.liste.ertraege[0].zweck], [200, "Dividende"]); assert.ok(!/DE00\d{6}/.test(JSON.stringify(e.liste)), "keine IBAN in der Liste");
+  nahe(e.rendite, r.rendite, "dieselbe Rendite mit und ohne Liste", 1e-12);
   // nicht rechenbar
   assert.equal(jahresrendite(daten([]), { start, ende: { d: "2025-12-31", wert: 1 }, auswahl: [ID.a] }), null); assert.equal(jahresrendite(daten([]), { start: { d: "2025-12-31", wert: 0 }, ende, auswahl: [ID.a] }), null);
   assert.equal(jahresrendite(daten([u("2026-01-01", "ausgang", 190000)]), opt).rendite, null, "mehr entnommen als da war: keine Rendite");

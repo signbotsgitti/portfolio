@@ -241,7 +241,7 @@ function htmlGesamtrendite(r) {
     const probe = (x.probe ?? []).map((k) => `<li><span class="name">${esc(k.name)}<span class="unter">${esc([k.bank, k.nr].filter(Boolean).join(", "))}</span></span><span class="wert">${betrag(k.saldo)} €</span></li>`).join("");
     jetzt = `<h3>Gesamtrendite ${jahr} bisher</h3>
       <div class="trio" data-jahr-rendite="${jahr}"><div><p class="was">Rendite</p><p class="wie ${x.rendite === null ? "" : vz(x.rendite)}">${x.rendite === null ? "–" : prozentVz(x.rendite)}</p></div>
-        <div><p class="was">Gewinn</p><p class="wie ${vz(x.gewinn)}">${eur(x.gewinn)}</p></div>
+        <div><p class="was">Gewinn in €</p><p class="wie ${vz(x.gewinn)}">${zahl(x.gewinn)}</p></div>
         <div><p class="was">Tage</p><p class="wie">${x.tage}</p></div></div>
       <dl class="angaben" data-jahr-angaben><div><dt>Startwert am ${datum(x.von)}</dt><dd>${eur(x.start)}</dd></div>
         <div><dt>Zuflüsse von außen</dt><dd>${eur(x.zu)}</dd></div>
@@ -251,6 +251,8 @@ function htmlGesamtrendite(r) {
         <div><dt>Im Gewinn: erkannte Zinsen und Ausschüttungen</dt><dd>${eur(x.ertraege ?? 0)}</dd></div></dl>
       <p class="klein">Gewinn: Wert heute minus Startwert, plus Abflüsse, minus Zuflüsse. Rendite: Gewinn geteilt durch das im Schnitt gebundene Kapital; jeder Geldfluss zählt ab seinem Buchungstag (${x.buchungen} ${x.buchungen === 1 ? "Buchung" : "Buchungen"} aus dem Bank-Hub). Zinsen und Ausschüttungen sind Gewinn, kein Zufluss.</p>
       ${spaet ? `<p class="klein achtung" data-jahr-warnung>Die Buchungen im Bank-Hub beginnen erst am ${datum(x.ersteBuchung)}. Geldflüsse davor fehlen; die Rendite ist so nicht belastbar.</p>` : ""}
+      <div class="reihe"><button class="knopf zweit schmal" type="button" data-akt="jahr-buchungen" data-jahr="${jahr}">Buchungen zeigen</button></div>
+      <div data-jahr-buchungen="${jahr}" aria-live="polite"></div>
       ${probe ? `<details class="klappe leise" data-probe><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span class="name">Probe: Kontostände am ${datum(x.von)}</span></summary><ul class="liste">${probe}</ul>
         <p class="klein">Aus dem heutigen Stand und allen Buchungen seither zurückgerechnet. Stimmen sie mit deinem Kontoauszug überein, sind die Buchungen im Bank-Hub vollständig.</p></details>` : ""}
       <details class="klappe leise"><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span class="name">Startwert ${jahr} ändern</span></summary>${formular(jahr)}<p class="klein">Ein leerer Wert entfernt den Startwert.</p></details>`;
@@ -260,6 +262,25 @@ function htmlGesamtrendite(r) {
       <table class="tab eng" data-jahre><thead><tr><th>Jahr</th><th class="r">Startwert</th><th class="r">Gewinn</th><th class="r">Rendite</th></tr></thead><tbody>${frueher.map((y) => `<tr><td>${y.jahr}${y.fest ? "" : `<span class="unter">vorläufig, bis ${datum(y.bis)}</span>`}</td><td class="r">${zahl(y.start)}</td><td class="r ${vz(y.gewinn)}">${zahl(y.gewinn)}</td><td class="r ${y.rendite === null ? "" : vz(y.rendite)}">${y.rendite === null ? "–" : prozentVz(y.rendite)}</td></tr>`).join("")}</tbody></table>
       ${frueher.some((y) => !y.fest) ? `<p class="klein">Ein Jahr ist abgeschlossen, sobald der Startwert des Folgejahrs eingetragen ist.</p>` : ""}` : "";
   return jetzt + tabelle;
+}
+
+/**
+ * Die einzelnen Buchungen hinter der Gesamtrendite eines Jahres (aus jahresrendite mit einzeln: true): Zuflüsse von außen,
+ * Abflüsse und die als Ertrag erkannten Eingänge. Zum Abgleich mit dem Kontoauszug; steht nur auf dem Bildschirm.
+ */
+export function htmlJahrBuchungen(x) {
+  if (!x?.liste) return `<p class="klein">Die Buchungen sind gerade nicht geladen. Sobald der Bank-Hub erreichbar ist, bitte noch einmal versuchen.</p>`;
+  const MAX = 80, tag = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
+  const gruppe = (name, titel, l, summe, leer) => {
+    if (!l.length) return `<h3>${titel}</h3><p class="klein" data-buchungen="${name}">${leer}</p>`;
+    const zeilen = l.slice(0, MAX).map((b) => `<tr><td>${tag(b.tag)} ${esc(b.wer)}<span class="unter">${esc([b.konto, b.zweck].filter(Boolean).join(" · "))}</span></td><td class="r">${zahl(b.betrag)}</td></tr>`).join("");
+    return `<h3>${titel}</h3><table class="tab eng" data-buchungen="${name}"><tbody>${zeilen}</tbody><tfoot><tr class="summe"><td>${l.length} ${l.length === 1 ? "Buchung" : "Buchungen"}</td><td class="r">${zahl(summe)}</td></tr></tfoot></table>
+      ${l.length > MAX ? `<p class="klein">Gezeigt sind die ersten ${MAX}; die Summe gilt für alle.</p>` : ""}`;
+  };
+  return gruppe("zu", "Zuflüsse von außen in €", x.liste.zu, x.zu, "Keine.")
+    + gruppe("ab", "Entnahmen und andere Abflüsse in €", x.liste.ab, x.ab, "Keine.")
+    + gruppe("ertraege", "Zinsen und Ausschüttungen in € (Gewinn)", x.liste.ertraege, x.ertraege, "Keine erkannt.")
+    + `<p class="klein">${datum(x.von)} bis ${datum(x.bis)}, nach Buchungstag. Nicht aufgeführt, weil sie das gemessene Vermögen nicht verlassen: Überweisungen zwischen den mitzählenden Konten und Wertpapiergeschäfte. Fehlt hier ein Zufluss oder steht einer zu viel da, stimmt die Rendite nicht; sag dann Bescheid.</p>`;
 }
 
 export function htmlVermoegen(stand) {
