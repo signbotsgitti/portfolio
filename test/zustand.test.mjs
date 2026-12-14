@@ -91,7 +91,6 @@ test("Fehler beim Lesen des Formulars gehören zu ihrem Thema", () => {
     ["werte", (f) => { f.werte.push({ id: "", name: "Bild", wert: "x", klasse: "Sonstiges", liquide: "nein", verkauf: "", kosten: "", ziele: [], person: "" }); }],
     ["werte", (f) => { f.kredite.push({ id: "", name: "Auto", heute: "5000", ende: "", restAmEnde: "", rate: "100", amEnde: "", person: "" }); }],
     ["annahmen", (f) => { f.renditen.aktien = "99"; }],
-    ["annahmen", (f) => { f.korrektur = { ab: "x", bis: "", betrag: "" }; }],
     ["ziele", (f) => { f.phasen[0].betrag = "abc"; }],
   ];
   for (const [thema, aendere] of faelle) {

@@ -10,7 +10,7 @@ const st = (plan = {}, { konto = 120000, depot = [] } = {}) => ({
   v: 1, heute: "2026-12-07", konten: [{ name: "Konto", bank: "Bank", nr: "…0001", saldo: konto }], verlauf: [], tage: [],
   depots: depot.length ? [{ name: "Depot", nr: "…0002", positionen: depot }] : [],
   plan: { v: 2, personen: [{ name: "A", geburt: "1970-06" }], ende: "2040-12", reihenfolge: "konten_zuerst", renditeAllgemein: 0, renditen: {}, inflation: 0, ueberbrueckung: 0, steuer: 0,
-    phasen: [{ ab: null, betrag: 500 }], einnahmen: [], ausgaben: [], ausgabenImBedarf: true, einmal: [], schulden: [], werte: [], istRechnung: "brutto", korrektur: null, ...plan },
+    phasen: [{ ab: null, betrag: 500 }], einnahmen: [], ausgaben: [], ausgabenImBedarf: true, einmal: [], schulden: [], werte: [], istRechnung: "brutto", ...plan },
 });
 const jahr = (r, j) => r.jahre.find((z, i) => i > 0 && z[0] === j);
 const topf = (r, j, name) => jahr(r, j)[10][r.klassenNamen.indexOf(name)];

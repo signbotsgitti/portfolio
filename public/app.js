@@ -3,14 +3,14 @@
 // „plan“ (Einstellungen, schreibt die App). Lesbar wird beides erst hier auf dem Gerät.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encrypt, decrypt, toB64, fromB64, KENNWORT_LEN } from "./lib/crypto.js";
-import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, eur, fehlbetrag, monatJahr as monatText, tageZwischen } from "./lib/stand.js";
+import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, entnahmenJahr, eur, fehlbetrag, monatJahr as monatText, tageZwischen } from "./lib/stand.js";
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { themenZustand } from "./lib/zustand.js";
-import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege } from "./lib/bankhub.js";
+import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage } from "./lib/bankhub.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.3.3";
+const VERSION = "2.4.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -28,6 +28,7 @@ const S = {
   keys: null,       // { aes, token }
   stand: null, rev: 0, updatedAt: null,   // Bankdaten vom Surface
   hub: null,                              // Konten aus dem Bank-Hub: { eingerichtet, konten, stand, fehler } (ohne IBANs, nur im Speicher)
+  hubTage: null,                          // Tagessummen der Entnahmen aus dem Bank-Hub, zuletzt gerechnet (auf dem Gerät verschlüsselt abgelegt)
   plan: null, planRev: 0,                 // Einstellungen der App (null: noch keine, dann gilt der Plan im Stand)
   planAlt: false,                         // der Plan ist beim Laden umgerechnet und noch nicht neu gespeichert: "v08" (frühere Fassung) | "bedarf" (feste Ausgaben aus dem Betrag gelöst) | false
   wirk: null,                             // Stand mit angewendeten Einstellungen; damit wird gerechnet und angezeigt
@@ -88,8 +89,38 @@ function fehlertext(err) {
 const planTag = () => String(S.stand?.heute ?? heute()).slice(0, 10);
 /** Gewählte Konten des Bank-Hubs und der Datenstand mit ihren Kontoständen (für einen Plan, auch den im Formular). */
 const hubAuswahl = (plan) => auswahlVon(plan, S.hub?.konten, S.stand?.konten);
-const mitHub = (plan) => (S.stand && !pruefe(S.stand) ? mitBankhub(S.stand, S.hub?.konten, hubAuswahl(plan)) : S.stand);
-function setzeWirk() { S.wirk = S.stand && !pruefe(S.stand) ? wirksam(mitHub(S.plan), S.plan) : S.stand; }
+/** Konten, die nur vom Surface kommen (ohne Gegenstück im Hub): Überweisungen dorthin bleiben im Vermögen. */
+function surfaceNr() {
+  const zu = zuordnen(S.hub?.konten, S.stand?.konten), zugeordnet = new Set([...zu.values()].map((m) => m.konto).filter(Boolean));
+  return (S.stand?.konten ?? []).filter((k) => !zugeordnet.has(k) && k.nr).map((k) => k.nr);
+}
+/**
+ * Entnahmen aus dem Bank-Hub als Tagessummen für einen Plan (gewählte Konten, ohne markierte Buchungen); ohne geladene
+ * Buchungen die zuletzt gerechneten (vom Gerät), sonst null (dann zählt der Datenstand vom Surface).
+ */
+function hubTageFuer(plan) {
+  if (hubDaten && !hubAuswahl(plan).length) return null; // kein Konto aus dem Hub gewählt: es zählt der Datenstand vom Surface
+  if (hubDaten) return { ...hubTage(hubDaten, { auswahl: hubAuswahl(plan), surfaceNr: surfaceNr(), ausgenommen: plan?.bankhub?.aus ?? [], heute: heute() }), bis: heute() };
+  return S.hubTage;
+}
+/** Datenstand für einen Plan: Kontostände und, wenn es sie gibt, Entnahmen aus dem Bank-Hub (gezählt bis zu ihrem Abruf). */
+function mitHub(plan) {
+  if (!S.stand || pruefe(S.stand)) return S.stand;
+  const st = mitBankhub(S.stand, S.hub?.konten, hubAuswahl(plan)), ht = hubTageFuer(plan);
+  return ht ? { ...st, tage: ht.tage, zaehlung: ht.zaehlung, tageBis: ht.bis } : st;
+}
+function setzeWirk() {
+  S.wirk = S.stand && !pruefe(S.stand) ? wirksam(mitHub(S.plan), S.plan) : S.stand;
+  if (hubDaten && S.keys) merkeHubTage(hubTageFuer(S.plan));
+}
+/** Die gerechneten Tagessummen verschlüsselt auf dem Gerät ablegen (wie den Datenstand), damit die Karte auch ohne Netz stimmt. */
+async function merkeHubTage(ht) {
+  const text = ht ? JSON.stringify(ht) : null;
+  if (text === hubAbgelegt) return;
+  S.hubTage = ht; hubAbgelegt = text;
+  if (!ht) { LS.del("hubtage"); return; }
+  try { LS.set("hubtage", await encrypt(S.keys.aes, "hubtage", text)); } catch { /* ohne Ablage geht es auch */ }
+}
 
 /** Entschlüsselt eine Zeile {rev, updated_at, data} des Fachs „stand“ und übernimmt sie. */
 async function uebernimmStand(row, speichern) {
@@ -161,7 +192,7 @@ async function lade(manuell) {
 // ---------- Bank-Hub ----------
 // Konten und Kontostände kommen täglich aus dem Bank-Hub (gleiche Datenbank, gleiches Kennwort) über sein Modul. Was es
 // liefert, enthält IBANs, Empfänger und Buchungstexte: Das bleibt im Speicher; abgelegt wird nichts davon.
-let hubModul = null, hubLaeuft = null;
+let hubModul = null, hubLaeuft = null, hubDaten = null, hubAbgelegt = null; // hubDaten: Konten und Buchungen des Jahres, nur im Speicher
 let pruefung = null; // { daten, jahr } für „Entnahmen prüfen“, nur solange die Einstellungen offen sind
 async function hubLaden(seit, fortschritt = null) {
   hubModul ??= await import(HUB_MODUL);
@@ -172,14 +203,15 @@ function hubFehler(err) {
   if (err?.name === "OperationError") return "Die Daten des Bank-Hubs lassen sich mit diesem Kennwort nicht lesen.";
   return "Der Bank-Hub ist gerade nicht erreichbar.";
 }
-/** Konten und Kontostände holen (ohne die Umsätze der Vergangenheit); danach neu rechnen. */
+/** Konten, Kontostände und die Buchungen des laufenden Jahres holen (ab Dezember davor: reichen sie so weit, zählt das Jahr ab 1. Januar). */
 function ladeHub() {
   if (!S.keys) return Promise.resolve();
   hubLaeuft ??= (async () => {
     const keys = S.keys;
     try {
-      const d = await hubLaden(heute());
+      const d = await hubLaden(`${Number(heute().slice(0, 4)) - 1}-12-01`);
       if (S.keys !== keys) return;
+      hubDaten = d.eingerichtet ? d : null;
       S.hub = { eingerichtet: d.eingerichtet, konten: hubKonten(d), stand: d.stand, fehler: null };
     } catch (err) {
       if (S.keys !== keys) return;
@@ -202,7 +234,7 @@ async function pruefeEntnahmen() {
   const jahr = Number(heute().slice(0, 4));
   ziel.innerHTML = `<p class="klein" data-fortschritt>Umsätze ${jahr} werden geladen …</p>`;
   try {
-    const daten = await hubLaden(`${jahr}-01-01`, (n, gesamt) => { const p = $("[data-fortschritt]"); if (p) p.textContent = `Umsätze werden gelesen: ${n} von ${gesamt}`; });
+    const daten = hubDaten ?? await hubLaden(`${jahr}-01-01`, (n, gesamt) => { const p = $("[data-fortschritt]"); if (p) p.textContent = `Umsätze werden gelesen: ${n} von ${gesamt}`; });
     if (S.tab !== "einstellungen") return;
     pruefung = { daten, jahr };
     zeigePruefung();
@@ -215,17 +247,14 @@ function zeigePruefung() {
   const ziel = $("[data-pruefung]");
   if (!ziel || !pruefung) return;
   const plan = planJetzt();
-  // Konten, die nur vom Surface kommen (ohne Gegenstück im Hub): Überweisungen dorthin bleiben im Vermögen
-  const zu = zuordnen(S.hub?.konten, S.stand?.konten), zugeordnet = new Set([...zu.values()].map((m) => m.konto).filter(Boolean));
-  const surfaceNr = (S.stand?.konten ?? []).filter((k) => !zugeordnet.has(k) && k.nr).map((k) => k.nr);
   ziel.innerHTML = htmlPruefung(entnahmeWege(pruefung.daten, { auswahl: hubAuswahl(plan), von: plan?.bankhub?.von, an: plan?.bankhub?.an,
-    jahr: pruefung.jahr, heute: heute(), tage: S.stand?.tage ?? [], surfaceNr, ausgenommen: plan?.bankhub?.aus ?? [] }));
+    jahr: pruefung.jahr, heute: heute(), tage: S.stand?.tage ?? [], surfaceNr: surfaceNr(), ausgenommen: plan?.bankhub?.aus ?? [] }));
 }
 
 function abmelden(text = null) {
-  LS.del("key"); LS.del("stand"); LS.del("plan");
-  pruefung = null;
-  Object.assign(S, { hub: null, keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
+  LS.del("key"); LS.del("stand"); LS.del("plan"); LS.del("hubtage");
+  pruefung = null; hubDaten = null; hubAbgelegt = null;
+  Object.assign(S, { hub: null, hubTage: null, keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
   if (S.tab === "einstellungen") S.tab = S.vorher;
   schliesseBlatt();
   render();
@@ -282,11 +311,13 @@ function aktualisiereAktion() {
   const dirty = fehler.length > 0 || !gleich(plan, basisPlan()) || S.form.startNeu === "ja";
   vw.disabled = !dirty; sp.disabled = (!dirty && !S.planAlt) || fehler.length > 0; // ein umgerechneter Plan lässt sich auch unverändert speichern
   wirkung.classList.toggle("fehler", fehler.length > 0);
-  const r = fehler.length ? null : ergebnis(wirksam(mitHub(plan), plan));
+  const st = fehler.length ? null : wirksam(mitHub(plan), plan), r = st ? ergebnis(st) : null, j = st ? entnahmenJahr(st) : null;
   wirkung.classList.toggle("achtung", !!r && !!(r.aufgebrauchtAb || r.lueckeAb)); // Lücke oder aufgebraucht: in Orange
+  // dazu, wo das Jahr mit diesem Plan steht (dieselbe Rechnung wie die Jahreskarte)
+  const imJahr = j && j.status !== "offen" ? ` ${j.jahr}: ${Math.abs(j.differenz) < 0.5 ? "genau im Plan" : `${eur(Math.abs(j.differenz))} ${j.differenz > 0 ? "über" : "unter"} Plan`}.` : "";
   if (fehler.length) wirkung.textContent = fehler[0] + (fehler.length > 1 ? ` (und ${fehler.length - 1} weitere)` : "");
   else wirkung.textContent = (dirty ? "Noch nicht gespeichert. " : "")
-      + (r.aufgebrauchtAb ? `Vermögen aufgebraucht ${monatText(r.aufgebrauchtAb)}.` : r.lueckeAb ? `Lücke ab ${monatText(r.lueckeAb)}.` : `Reicht ohne Lücke bis ${monatText(r.ende)}.`);
+      + (r.aufgebrauchtAb ? `Vermögen aufgebraucht ${monatText(r.aufgebrauchtAb)}.` : r.lueckeAb ? `Lücke ab ${monatText(r.lueckeAb)}.` : `Reicht ohne Lücke bis ${monatText(r.ende)}.`) + imJahr;
   // Übersicht unter „Ziele“: Einnahmen, fixe Ausgaben, Geld zum Leben und die Entnahme, die sich daraus ergibt
   const uebersicht = $("[data-ziel-uebersicht]");
   if (uebersicht) uebersicht.innerHTML = htmlZielUebersicht(r);
@@ -709,6 +740,8 @@ async function start() {
       if (cache?.data) await uebernimmStand(cache, false); else S.phase = "leer";
       const planCache = LS.get("plan");
       if (planCache?.data) { try { await uebernimmPlan(planCache, false); } catch { LS.del("plan"); S.plan = null; S.planRev = 0; setzeWirk(); } }
+      const hubCache = LS.get("hubtage"); // Entnahmen aus dem Bank-Hub vom letzten Mal, bis neue geladen sind
+      if (hubCache) { try { S.hubTage = JSON.parse(await decrypt(S.keys.aes, "hubtage", hubCache)); setzeWirk(); } catch { LS.del("hubtage"); } }
     } catch {
       // gespeicherter Stand passt nicht zum Schlüssel: Stand verwerfen, Schlüssel behalten und neu laden
       LS.del("stand"); LS.del("plan");

@@ -51,9 +51,12 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     mit festen Würfeln (gleiche Eingaben, gleiches Ergebnis). Drei Ausgänge: ohne Lücke, mit zeitweiser Lücke,
     aufgebraucht. Dazu das Band vom 10. bis 90. Perzentil und eine Was-wäre-wenn-Tabelle, die je Fall dieselben drei
     Ausgänge zeigt. Alles rechnet ein Web Worker.
-  - **Entnahmen im Jahr:** Die Entnahmen des Kalenderjahres laufen als Kurve gegen den Plan. Der Plan kommt je Monat
-    aus der Rechnung (für die Monate bis heute nach den Eingaben: Phase, feste Ausgaben, Raten, Einnahmen; danach aus
-    der Hochrechnung), ändert sich also mit, wenn im Jahr eine Phase, eine Rente oder ein Kredit beginnt oder endet.
+  - **Entnahmen im Jahr:** Die Entnahmen des Kalenderjahres laufen als Kurve gegen den Plan. Es gibt einen Stand:
+    Das Jahr rechnet mit dem Monatsplan, der jetzt eingestellt ist (der Wert „jetzt“ der Übersicht unter Ziele), je Tag
+    seit Beginn der Zählung. Überschrift, Satz und die drei Zahlen vergleichen „Entnommen“ mit demselben „Plan bis
+    heute“. Wer den Plan ändert, sieht in den Einstellungen sofort die Folge: Die Zeile über den Kacheln nennt neben
+    der Reichweite, wie weit das Jahr über oder unter Plan liegt. Gezählt wird aus dem Bank-Hub (siehe unten), ohne
+    Bank-Hub aus den Tagessummen vom Surface; einen Eintrag von Hand gibt es nicht mehr.
   - **Plan über die Zeit:** Werte und Restschulden tragen ihren Stichtag und werden bis heute fortgeschrieben. Was im
     Plan vorbei ist, zählt nicht mehr (und wird gemeldet). Beim Speichern hält die App fest, was der Plan vorhersagt;
     „Plan gegen Ist“ vergleicht später das Vermögen mit dem Startplan.
@@ -67,11 +70,14 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     Datenbank, gleiches Kennwort; geladen über sein Modul `anbindung-v1.js`). Zugeordnet wird über die letzten vier
     Ziffern; unter „Banken“ hat jedes Hub-Konto einen Schalter „zählt mit“ (vorbelegt: die Konten, die das Surface schon
     liefert). Ein Kontostand aus dem Hub gilt, wenn er neuer ist. Depots und Konten ohne Freigabe im Hub kommen weiter
-    vom Surface, ebenso vorerst die gezählten Entnahmen. „Entnahmen prüfen“ zeigt für das laufende Jahr, von welchem
-    Konto die Entnahmen auf welches gehen, je Monat neben dem, was das Surface zählt (`public/lib/bankhub.js`). Nicht
-    gezählt werden Überweisungen zwischen gewählten Konten oder an Konten, die nur vom Surface kommen (erkannt an den
-    letzten vier Ziffern), und Wertpapiergeschäfte (Stichwörter wie im Surface-Programm). Einzelne Buchungen lassen sich
-    dort als „keine Entnahme“ markieren; der Plan speichert dazu nur die Kennung des Bank-Hubs (`bankhub.aus`).
+    vom Surface. Die Entnahmen des Jahres zählt die App aus den Buchungen des Hubs (`hubTage` in
+    `public/lib/bankhub.js`): was die gewählten Konten verlässt, bis zum heutigen Tag. Nicht gezählt werden
+    Überweisungen zwischen gewählten Konten oder an Konten, die nur vom Surface kommen (erkannt an den letzten vier
+    Ziffern), Wertpapiergeschäfte (Stichwörter wie im Surface-Programm) und Buchungen, die als „keine Entnahme“
+    markiert sind; der Plan speichert dazu nur die Kennung des Bank-Hubs (`bankhub.aus`). „Entnahmen prüfen“ zeigt mit
+    denselben Regeln, von welchem Konto die Entnahmen auf welches gehen, und dort wird markiert. Die gerechneten
+    Tagessummen (ohne Einzelbuchungen) liegen wie der Datenstand verschlüsselt auf dem Gerät, damit die Karte auch ohne
+    Netz stimmt. Ist kein Hub-Konto gewählt oder der Hub nie erreichbar gewesen, zählen die Tagessummen vom Surface.
   - Pläne der Fassungen bis 0.8 (Alter statt Monat und Jahr) werden beim Laden umgerechnet (`alsV2` in
     `public/lib/rechnung.js`). Im Fach `plan` liegt neben dem Plan ein Abbild in der alten Form für das Programm auf
     dem Rechner.
@@ -88,8 +94,9 @@ Der Datenstand enthält Salden, Depotpositionen, Wertverlauf, Entnahmen als Tage
 IBANs, volle Kontonummern (nur die letzten vier Ziffern), einzelne Buchungen mit Empfänger oder Text.
 
 Die Daten des Bank-Hubs (mit IBANs, Empfängern und Buchungstexten) entschlüsselt die App im Browser und hält sie nur
-im Speicher; die Umsätze für „Entnahmen prüfen“ nur, solange die Einstellungen offen sind. Gespeichert wird davon
-nichts; im Plan stehen nur die Kennungen der gewählten Hub-Konten (Hashwerte der Bank) und der festgelegte Weg.
+im Speicher, solange sie offen ist (Buchungen ab Dezember des Vorjahres). Abgelegt werden davon allein die
+Tagessummen der Entnahmen (Tag, Abfluss, Zufluss), verschlüsselt auf dem Gerät. Im Plan stehen nur die Kennungen der
+gewählten Hub-Konten (Hashwerte der Bank), der festgelegte Weg und die Kennungen markierter Buchungen.
 
 Im Repository stehen nur Projekt-URL und öffentlicher Schlüssel von Supabase (`public/config.js`). Die Testdaten des
 Bank-Hubs (`test/_bankhub-muster.mjs`) sind erfunden.

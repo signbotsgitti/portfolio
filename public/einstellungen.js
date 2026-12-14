@@ -179,12 +179,12 @@ export function htmlPruefung(e) {
     <h3>Je Monat in €</h3>
     <table class="tab eng"><thead><tr><th>Monat</th><th class="r">Surface</th><th class="r">Bank-Hub</th><th class="r">anders</th></tr></thead><tbody>${monate}</tbody>
       <tfoot><tr class="summe"><td>Zusammen</td><td class="r">${zahl(e.summe.bisher)}</td><td class="r">${zahl(e.summe.abfluss)}</td><td class="r">${e.summe.andere ? zahl(e.summe.andere) : "–"}</td></tr></tfoot></table>
-    <p class="klein">„Surface“: was das Programm auf dem Surface bisher als Entnahme zählt. „Bank-Hub“: was die gewählten Konten verlassen hat. „Anders“: davon nicht auf dem Weg oben.</p>
+    <p class="klein">„Bank-Hub“: was die gewählten Konten verlassen hat; das zählt als Entnahme. „Surface“: was das Programm auf dem Surface zählt, nur zum Vergleich. „Anders“: vom Betrag aus dem Bank-Hub nicht auf dem Weg oben.</p>
     <h3>Wege in €</h3>
     <table class="tab eng"><tbody>${wege}</tbody></table>
     ${andere ? `<h3>Anderer Weg, einzeln in €, größte zuerst</h3><table class="tab eng"><tbody>${andere}</tbody></table>${e.andere.length > MAX ? `<p class="klein">Und ${e.andere.length - MAX} weitere.</p>` : ""}` : ""}
     ${markiert ? `<h3>Keine Entnahme, von dir markiert, in €</h3><table class="tab eng"><tbody>${markiert}</tbody></table>
-      <p class="klein">Zusammen ${eur(e.summe.markiert)}, nicht gezählt. Die Markierung gilt nach dem Speichern für diese Prüfung und später für die Zählung aus dem Bank-Hub; was das Surface zählt, bleibt, wie es ist.</p>` : ""}
+      <p class="klein">Zusammen ${eur(e.summe.markiert)}, nicht gezählt. Die Zeile über den Kacheln zeigt gleich, was das für das Jahr heißt; nach dem Speichern gilt es auch in den Entnahmen.</p>` : ""}
     ${nicht || e.zaehlung.ohneIban ? `<p class="klein">${[nicht ? `Nicht gezählt: ${nicht}.` : "", e.zaehlung.ohneIban ? `Bei ${e.zaehlung.ohneIban} ${e.zaehlung.ohneIban === 1 ? "Abfluss fehlt" : "Abflüssen fehlt"} die IBAN der Gegenseite (bei manchen Banken häufig); sie stehen als fremde Empfänger.` : ""].filter(Boolean).join(" ")}</p>` : ""}`;
 }
 
@@ -464,10 +464,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
     ${abschnitt("Inflation und Steuern", kasten(`${zeile(zelle(2, "Inflation % im Jahr", zahlfeld("inflation", f.inflation, "Inflation in Prozent im Jahr", "ohne")), zelle(2, "Steuern auf Erträge %", zahlfeld("steuer", f.steuer, "Steuern auf Erträge der Depots und Konten in Prozent", "ohne")))}
       ${hin(`${empf(EMPFEHLUNG.inflation).replace("Empfehlung", "Empfehlung Inflation")}. Steuern gelten für Erträge der Depots und Konten.`)}`))}
     ${abschnitt("Entnahmen", kasten(`${zeile(zelle(4, "Reihenfolge der Entnahme", wahl("reihenfolge", f.reihenfolge, [["konten_zuerst", "zuerst Konten, dann anteilig"], ["anteilig", "anteilig aus allen Klassen"]], "Reihenfolge der Entnahmen")))}
-      ${zeile(zelle(4, "Zählweise der Ist-Entnahmen", wahl("istRechnung", f.istRechnung, [["brutto", "brutto: alle Abflüsse"], ["netto", "netto: abzüglich Zuflüsse"]], "Zählweise der Ist-Entnahmen")))}
-      <h3>Einmalige Korrektur der Vergangenheit</h3>
-      ${zeile(zelle(2, "von, Tag", eingabe(`korrektur${T}ab`, f.korrektur.ab, { ph: "TT.MM.JJJJ", name: "Korrektur von", gross: false })), zelle(2, "bis, Tag", eingabe(`korrektur${T}bis`, f.korrektur.bis, { ph: "TT.MM.JJJJ", name: "Korrektur bis", gross: false })))}
-      ${zeile(zelle(2, "Entnahmen darin €", zahlfeld(`korrektur${T}betrag`, f.korrektur.betrag, "Entnahmen im Zeitraum in €")))}`))}`;
+      ${zeile(zelle(4, "Zählweise der Ist-Entnahmen", wahl("istRechnung", f.istRechnung, [["brutto", "brutto: alle Abflüsse"], ["netto", "netto: abzüglich Zuflüsse"]], "Zählweise der Ist-Entnahmen")))}`))}`;
 
   // ---- Ziele
   const stufen = liste(f.phasen).map((x, i) => `<div class="karte">${kkopf(`Stufe ${i + 1}`, "phasen", i, "Stufe")}
@@ -625,7 +622,7 @@ export function zeigeAbhaengiges(root, gewechselt = null) {
 
 /** Liest alle Felder in die Formularstruktur (Texte, wie sie dastehen). Listen werden zu Feldern (Arrays). */
 export function leseForm(root) {
-  const f = { personen: [], phasen: [], einnahmen: [], renten: [], ausgaben: [], versicherungen: [], einmal: [], kredite: [], immobilien: [], werte: [], renditen: {}, schwankungen: {}, korrektur: {}, klassen: {}, namen: {} };
+  const f = { personen: [], phasen: [], einnahmen: [], renten: [], ausgaben: [], versicherungen: [], einmal: [], kredite: [], immobilien: [], werte: [], renditen: {}, schwankungen: {}, klassen: {}, namen: {} };
   const setze = (pfad, wert) => {
     const teile = pfad.split(T);
     let o = f;

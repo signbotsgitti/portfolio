@@ -88,8 +88,6 @@ test("Prüfungen: fertige Sätze, mit Fehlern wird nicht gespeichert", () => {
   assert.equal(f1((f) => { f.versicherungen[0].verkauf = "-09"; return f; })[0], "Versicherung „Police Muster“, Auszahlung im Monat: Monat und Jahr wählen.", "nur der Monat gewählt");
   assert.deepEqual(f1((f) => { f.versicherungen[1].beitrag = ""; return f; }), ["Versicherung „Krankenversicherung“: Beitrag eintragen."]);
   assert.deepEqual(f1((f) => { f.versicherungen[0].beitragBis = "2030-01"; return f; }), ["Versicherung „Police Muster“: „Beitrag bis“ ohne Beitrag."]);
-  assert.deepEqual(f1((f) => { f.korrektur = { ab: "1.1.2026", bis: "2026", betrag: "100" }; return f; }), ["Banken, Korrektur: „von“ und „bis“ als Datum, zum Beispiel 01.01.2026, oder alle drei Felder leeren."]);
-  assert.deepEqual(hin(musterPlan(), (f) => { f.korrektur = { ab: "1.1.2026", bis: "30.06.2026", betrag: "11.500" }; return f; }).plan.korrektur, { ab: "2026-01-01", bis: "2026-06-30", betrag: 11500 });
   assert.ok(f1((f) => { f.immobilien[0].ziele = [{ klasse: AKTIEN, anteil: "70" }, { klasse: ANLEIHEN, anteil: "40" }]; return f; })[0].includes("mehr als 100 %"));
   assert.ok(f1((f) => { f.immobilien[1].ziele = [{ klasse: AKTIEN, anteil: "50" }]; return f; })[0].includes("braucht einen Monat für den Verkauf"));
   assert.ok(f1((f) => { f.immobilien[0].kredite[0].restAmEnde = "150.000"; return f; })[0].includes("Restschuld am Ende ist höher"));
@@ -109,7 +107,7 @@ test("Umstellung: ein Plan der Fassung 0.8 wird zu Monat und Jahr", () => {
   assert.deepEqual(p.schulden.map((k) => [k.id, k.ende, k.objekt, k.tilgungAus ?? null, k.anschluss?.abloesung ?? null]), [["k1", "2032-03", null, null, "2040-01"], ["k2", "2035-06", null, AKTIEN, null]]);
   assert.deepEqual(p.werte.map((w) => [w.id, w.art, w.verkauf, w.liquide]), [["w1", "immobilie", "2050-01", false], ["w2", "auszahlung", "2034-01", false], ["w3", "wert", null, true]], "die Police mit Verkaufsmonat steht jetzt bei den Versicherungen");
   assert.equal(p.ordnung, ORDNUNG);
-  assert.deepEqual(p.klassen, { XX0000000003: ANLEIHEN }); assert.deepEqual(p.namen, { "depot:…0004": "Hauptdepot" }); assert.deepEqual(p.korrektur, { ab: "2026-01-01", bis: "2026-06-30", betrag: 11500 });
+  assert.deepEqual(p.klassen, { XX0000000003: ANLEIHEN }); assert.deepEqual(p.namen, { "depot:…0004": "Hauptdepot" }); assert.equal("korrektur" in p, false, "den Handeintrag gibt es nicht mehr");
   assert.equal(p.schwankungen.aktien, 18); assert.equal(p.inflation, 2); assert.equal(p.istRechnung, "netto"); assert.equal(p.ausgabenImBedarf, false);
   // der umgestellte Plan geht fehlerfrei durch das Formular und rechnet
   const { plan, fehler } = planAusForm(formAusPlan(p), HEUTE, p);
@@ -252,6 +250,10 @@ test("Versicherungen und feste Ausgaben: die Art sagt die Karte, die Person dien
 test("Speicher: der Plan liegt in neuer Form im Fach, daneben ein Abbild in alter Form", () => {
   const plan = musterPlan(), ablage = JSON.parse(JSON.stringify(fuerSpeicher(plan)));
   assert.deepEqual(ausSpeicher(ablage, HEUTE), plan, "unverändert zurück");
+  // ein gespeicherter Plan mit dem alten Handeintrag der Entnahmen kommt ohne ihn zurück und ist im Formular unverändert
+  const mitHand = ausSpeicher(fuerSpeicher({ ...plan, korrektur: { ab: "2026-01-01", bis: "2026-06-30", betrag: 11500 } }), HEUTE);
+  assert.equal("korrektur" in mitHand, false); assert.ok(gleich(planAusForm(formAusPlan(mitHand), HEUTE, mitHand).plan, mitHand));
+  assert.equal("korrektur" in formAusPlan(plan), false, "kein Feld mehr im Formular");
   assert.equal(ablage.v, 1); assert.equal(ablage.geburtsjahr, 1969); assert.equal(ablage.bisAlter, 97);
   assert.deepEqual(ablage.phasen, [{ ab: 0, betrag: 4200 }, { ab: 69, betrag: 3600 }]);
   assert.deepEqual(ablage.werte.map((w) => [w.name, w.klasse, w.wert, w.verkaufAlter, w.kosten]), [["Haus Musterweg", IMMO, 520000, 83, 8], ["Wohnung Beispielstraße", IMMO, 310000, null, 8], ["Police Muster", "Sonstiges", 41000, 69, 0], ["Oldtimer", "Sonstiges", 28000, null, 5]]);

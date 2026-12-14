@@ -35,7 +35,10 @@ export function ausStand(stand) {
 /** Was im Fach „plan“ liegt -> Plan der App. Ältere Fassungen werden umgestellt (siehe alsV2). */
 export function ausSpeicher(obj, heute) {
   if (!obj) return null;
-  return ordne(alsV2(obj.v2 ?? obj, heute), heute);
+  const plan = ordne(alsV2(obj.v2 ?? obj, heute), heute);
+  // Der Handeintrag der Entnahmen (korrektur) gibt es nicht mehr: Die Entnahmen kommen geprüft aus dem Bank-Hub.
+  if (plan && "korrektur" in plan) { const { korrektur, ...rest } = plan; return rest; } // eslint-disable-line no-unused-vars
+  return plan;
 }
 
 // Einordnung in die Themen der Einstellungen (Haushalt, Einkünfte, Ausgaben, Versicherungen, Immobilien, Renten, …)
@@ -316,7 +319,6 @@ export function formAusPlan(plan) {
     werte: werte.filter((w) => w.art !== "immobilie" && w.art !== "auszahlung").map((w) => ({
       id: w.id ?? "", person: personForm(w.person), name: w.name, klasse: w.klasse, wert: zeigeBetrag(w.wert), liquide: w.liquide ? "ja" : "nein", verkauf: w.verkauf ?? "", kosten: zeigeProzent(w.kosten || null), ziele: zieleForm(w.ziele),
     })),
-    korrektur: { ab: zeigeTag(plan.korrektur?.ab), bis: zeigeTag(plan.korrektur?.bis), betrag: zeigeBetrag(plan.korrektur?.betrag) },
     klassen: { ...(plan.klassen ?? {}) }, namen: { ...(plan.namen ?? {}) }, startNeu: "",
     bankhub: { eigen: Array.isArray(plan.bankhub?.konten) ? "ja" : "", konten: Object.fromEntries((plan.bankhub?.konten ?? []).map((id) => [id, "ja"])),
       von: plan.bankhub?.von ?? "", an: plan.bankhub?.an ?? "", aus: Object.fromEntries((plan.bankhub?.aus ?? []).map((id) => [id, "ja"])) },
@@ -571,14 +573,6 @@ export function planAusForm(f, heute, alt = null) {
   const ueberbrueckung = alt?.ueberbrueckung ?? UEBERBRUECKUNG;
   const steuer = prozent(f.steuer, "Steuern auf Erträge", 0, 60);
 
-  let korrektur = null;
-  const k = f.korrektur ?? {};
-  if (!(leer(k.ab) && leer(k.bis) && leer(k.betrag))) {
-    const ab = leseTag(k.ab), bis = leseTag(k.bis);
-    if (ab === null || bis === null) fehl("Banken, Korrektur: „von“ und „bis“ als Datum, zum Beispiel 01.01.2026, oder alle drei Felder leeren.");
-    else if (bis < ab) fehl("Banken, Korrektur: „bis“ liegt vor „von“.");
-    korrektur = { ab, bis, betrag: zahl(k.betrag, "Banken, Korrektur, Entnahmen", 0, 1e9) };
-  }
   const klassen = {};
   for (const [isin, kl] of Object.entries(f.klassen ?? {})) if (KLASSEN.includes(kl) && kl !== KLASSEN[0]) klassen[isin] = kl;
   const namen = {};
@@ -594,7 +588,7 @@ export function planAusForm(f, heute, alt = null) {
     v: 2, ordnung: ORDNUNG, beginn: f.startNeu === "ja" ? jetzt : alt?.beginn ?? jetzt, personen, ende, reihenfolge: f.reihenfolge === "anteilig" ? "anteilig" : "konten_zuerst",
     renditeAllgemein, renditen, schwankungen, inflation, ueberbrueckung, steuer, lueckenOk: false,
     phasen: phasen.sort((a, b) => ((a.ab ?? "") < (b.ab ?? "") ? -1 : 1)), einnahmen, ausgaben, ausgabenImBedarf: false, einmal, schulden, werte,
-    istRechnung: f.istRechnung === "netto" ? "netto" : "brutto", korrektur, klassen, namen, staende: f.startNeu === "ja" ? [] : alt?.staende ?? [],
+    istRechnung: f.istRechnung === "netto" ? "netto" : "brutto", klassen, namen, staende: f.startNeu === "ja" ? [] : alt?.staende ?? [],
     ...(bankhub ? { bankhub } : {}),
   };
   return { plan, fehler, themen };

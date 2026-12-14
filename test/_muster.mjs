@@ -17,7 +17,7 @@ export function musterPlan(aenderung = {}) {
       { id: "w2", art: "immobilie", name: "Wohnung Beispielstraße", klasse: IMMO, wert: 310000, stand: "2026-12", verkauf: null, kosten: 8, liquide: false },
       { id: "w3", art: "auszahlung", name: "Police Muster", klasse: "Sonstiges", wert: 41000, stand: "2026-12", verkauf: "2038-09", kosten: 0, liquide: false, auszahlung: 66000, tilgt: "k2", zwischen: { zins: 4.5, tilgung: 0 } },
       { id: "w4", art: "wert", name: "Oldtimer", klasse: "Sonstiges", wert: 28000, stand: "2026-12", verkauf: null, kosten: 5, liquide: false }],
-    istRechnung: "brutto", korrektur: null, klassen: {}, namen: {}, staende: [], ...aenderung };
+    istRechnung: "brutto", klassen: {}, namen: {}, staende: [], ...aenderung };
 }
 /** Datenstand mit dem Musterplan (Bankdaten vom 07.12.2026). */
 export const muster = (aenderung = {}) => ({ ...basis, plan: musterPlan(aenderung) });

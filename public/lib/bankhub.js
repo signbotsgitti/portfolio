@@ -95,6 +95,60 @@ export function mitBankhub(stand, hub, auswahl) {
 }
 
 /**
+ * Regeln, nach denen eine Buchung der gewählten Konten zählt (dieselben für die Prüfung und die Tagessummen):
+ * nicht bei Überweisungen zwischen gewählten Konten (IBAN der Gegenseite), an Konten, die nur vom Surface kommen
+ * (letzte vier Ziffern), bei Wertpapiergeschäften (Stichwörter) und bei Buchungen, die als keine Entnahme markiert sind.
+ * art(u): null (nicht gewählt oder ohne Betrag), "umbuchung", "anSurface", "wertpapier", "markiert" oder "zaehlt".
+ */
+function regeln(daten, { auswahl = [], surfaceNr = [], ausgenommen = [] } = {}) {
+  const alle = daten?.konten ?? [], gewaehlt = new Set(auswahl);
+  const nachId = new Map(alle.map((k) => [k.konto_id, k]));
+  const nachIban = new Map(alle.filter((k) => k.iban).map((k) => [ibanNorm(k.iban), k]));
+  const ibanGewaehlt = new Set(alle.filter((k) => gewaehlt.has(k.konto_id) && k.iban).map((k) => ibanNorm(k.iban)));
+  const surface = new Set(surfaceNr), aus = new Set(ausgenommen);
+  const text = (k) => (k ? `${k.bank} ${nrVon(k.iban)}`.trim() : "");
+  const art = (u) => {
+    if (!gewaehlt.has(u.konto_id) || !Number.isFinite(Number(u.betrag))) return null;
+    const gi = ibanNorm(u.gegenpartei?.iban);
+    if (gi && ibanGewaehlt.has(gi)) return "umbuchung";
+    if (gi && !nachIban.has(gi) && surface.has(nrVon(gi))) return "anSurface";
+    if (WERTPAPIER.test(`${u.gegenpartei?.name ?? ""} ${u.verwendungszweck ?? ""} ${u.buchungsart ?? ""}`)) return "wertpapier";
+    if (aus.has(u.id)) return "markiert";
+    return "zaehlt";
+  };
+  return { nachId, nachIban, text, art };
+}
+
+/**
+ * Tagessummen der Entnahmen aus dem Bank-Hub, in der Form des Datenstands vom Surface: [{ d, raus, rein }] bis heute,
+ * dazu die Zählung (quelle "bankhub"). raus: was die gewählten Konten verlässt, rein: was von außen hereinkommt.
+ * Gezählt wird im Jahr von heute. Reichen die Buchungen ins Vorjahr, beginnt die Zählung am 1. Januar, sonst mit der
+ * ersten Buchung der gewählten Konten; dieser Tag steht immer darin (auch mit 0).
+ */
+export function hubTage(daten, { auswahl = [], surfaceNr = [], ausgenommen = [], heute } = {}) {
+  const j0 = `${String(heute).slice(0, 4)}-01-01`;
+  const { art } = regeln(daten, { auswahl, surfaceNr, ausgenommen });
+  const zaehlung = { quelle: "bankhub", buchungen: 0, umbuchungen: 0, anSurface: 0, wertpapiere: 0, markiert: 0, dubletten: 0 };
+  const nachTag = new Map();
+  let erster = null;
+  for (const u of daten?.umsaetze ?? []) {
+    if (!u.buchungstag || u.buchungstag > heute) continue;
+    const a = art(u);
+    if (a === null) continue;
+    if (!erster || u.buchungstag < erster) erster = u.buchungstag < j0 ? j0 : u.buchungstag;
+    if (u.buchungstag < j0) continue;
+    if (a !== "zaehlt") { zaehlung[{ umbuchung: "umbuchungen", anSurface: "anSurface", wertpapier: "wertpapiere", markiert: "markiert" }[a]]++; continue; }
+    zaehlung.buchungen++;
+    const t = nachTag.get(u.buchungstag) ?? { d: u.buchungstag, raus: 0, rein: 0 }, betrag = Math.abs(Number(u.betrag));
+    if (u.richtung === "ausgang") t.raus += betrag; else t.rein += betrag;
+    nachTag.set(u.buchungstag, t);
+  }
+  if (erster && !nachTag.has(erster)) nachTag.set(erster, { d: erster, raus: 0, rein: 0 });
+  const tage = [...nachTag.values()].map((t) => ({ d: t.d, raus: cent(t.raus), rein: cent(t.rein) })).sort((x, y) => x.d.localeCompare(y.d));
+  return { tage, zaehlung };
+}
+
+/**
  * Weg der Entnahmen in einem Jahr bis heute. Betrachtet werden die Abflüsse der gewählten Konten, ohne Überweisungen
  * zwischen ihnen (erkannt an der IBAN der Gegenseite) und ohne Wertpapiergeschäfte – also das, was das Vermögen verlässt.
  * Der Hauptweg ist von -> an (Kennungen); ohne Angabe der Weg zu einem eigenen Konto mit der größten Summe (vorgeschlagen).
@@ -105,28 +159,23 @@ export function mitBankhub(stand, hub, auswahl) {
  * Ergebnis ohne IBANs; Namen der Empfänger nur bei Abflüssen an fremde Konten (zum Ansehen auf dem Gerät).
  */
 export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr, heute, tage = [], surfaceNr = [], ausgenommen = [] } = {}) {
-  const alle = daten?.konten ?? [], gewaehlt = new Set(auswahl);
-  const nachId = new Map(alle.map((k) => [k.konto_id, k]));
-  const nachIban = new Map(alle.filter((k) => k.iban).map((k) => [ibanNorm(k.iban), k]));
-  const ibanGewaehlt = new Set(alle.filter((k) => gewaehlt.has(k.konto_id) && k.iban).map((k) => ibanNorm(k.iban)));
-  const text = (k) => (k ? `${k.bank} ${nrVon(k.iban)}`.trim() : "");
+  const { nachId, nachIban, text, art } = regeln(daten, { auswahl, surfaceNr, ausgenommen });
   const j = String(jahr), bisMonat = Number(String(heute).slice(5, 7));
   const monate = Array.from({ length: bisMonat }, (_, i) => ({ monat: `${j}-${String(i + 1).padStart(2, "0")}`, bisher: 0, abfluss: 0, weg: 0, andere: 0 }));
   for (const t of tage ?? []) if (String(t.d).startsWith(j) && t.d <= heute && monate[Number(t.d.slice(5, 7)) - 1]) monate[Number(t.d.slice(5, 7)) - 1].bisher += t.raus ?? 0;
 
   const zaehlung = { buchungen: 0, umbuchungen: 0, anSurface: 0, wertpapiere: 0, ohneIban: 0, markiert: 0 };
-  const surface = new Set(surfaceNr), aus = new Set(ausgenommen), markiert = [];
-  const buchungen = [];
+  const markiert = [], buchungen = [];
   for (const u of daten?.umsaetze ?? []) {
-    if (!gewaehlt.has(u.konto_id) || u.richtung !== "ausgang" || !String(u.buchungstag ?? "").startsWith(j) || u.buchungstag > heute) continue;
-    const gi = ibanNorm(u.gegenpartei?.iban);
-    if (gi && ibanGewaehlt.has(gi)) { zaehlung.umbuchungen++; continue; }
-    if (gi && !nachIban.has(gi) && surface.has(nrVon(gi))) { zaehlung.anSurface++; continue; }
-    if (WERTPAPIER.test(`${u.gegenpartei?.name ?? ""} ${u.verwendungszweck ?? ""} ${u.buchungsart ?? ""}`)) { zaehlung.wertpapiere++; continue; }
-    const betrag = Math.abs(Number(u.betrag));
-    if (!Number.isFinite(betrag)) continue;
+    if (u.richtung !== "ausgang" || !String(u.buchungstag ?? "").startsWith(j) || u.buchungstag > heute) continue;
+    const a = art(u);
+    if (a === null) continue;
+    const gi = ibanNorm(u.gegenpartei?.iban), betrag = Math.abs(Number(u.betrag));
     const ziel = gi ? nachIban.get(gi) ?? null : null, anText = ziel ? text(ziel) : u.gegenpartei?.name || "Empfänger ohne Angabe";
-    if (aus.has(u.id)) { zaehlung.markiert++; markiert.push({ id: u.id, tag: u.buchungstag, betrag: cent(betrag), vonText: text(nachId.get(u.konto_id)), anText }); continue; }
+    if (a === "umbuchung") { zaehlung.umbuchungen++; continue; }
+    if (a === "anSurface") { zaehlung.anSurface++; continue; }
+    if (a === "wertpapier") { zaehlung.wertpapiere++; continue; }
+    if (a === "markiert") { zaehlung.markiert++; markiert.push({ id: u.id, tag: u.buchungstag, betrag: cent(betrag), vonText: text(nachId.get(u.konto_id)), anText }); continue; }
     if (!gi) zaehlung.ohneIban++;
     zaehlung.buchungen++;
     buchungen.push({ id: u.id, tag: u.buchungstag, betrag, von: u.konto_id, an: ziel?.konto_id ?? null, anText });

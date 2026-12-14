@@ -122,26 +122,20 @@ export function fuelleErfolg(root, stand, z) {
 }
 
 // ---------------------------------------------------------------- Entnahmen im Jahr (Überblick und Entnahmen)
-/** Was die Kennzahl im Monat sagt: Schnitt seit Beginn der Zählung, Bedarf, Korrektur. */
-// Satz unter der Jahreskarte. Der Plan im Schnitt und je Monat kommt aus derselben Rechnung wie der Jahresplan (j);
-// Ausgaben und Einnahmen gelten ab dem Monat der ersten Stufe (der nächste Monat).
-const monateText = (von, bis) => (von === bis ? MONATSNAME[von - 1] : `${MONATSNAME[von - 1]} bis ${MONATSNAME[bis - 1]}`);
-function grundText(e, j = null) {
-  let t = e.ist !== null && e.seit ? `Im Schnitt seit ${datum(e.seit)} ${eur(e.ist)} im Monat entnommen, geplant ${eur(j ? j.planSchnitt : e.plan)}${e.rechnung === "netto" ? ", Zuflüsse von außen abgezogen" : ""}. ` : "";
-  const ab = e.planAb ? `Ab ${MONATSNAME[Number(e.planAb.slice(5, 7)) - 1]} ${e.planAb.slice(0, 4)}` : "Im Monat", aufteilung = `Ausgaben ${eur(e.bedarf)}, davon ${eur(e.einnahmen)} aus Einnahmen`;
-  const abschnitte = j?.planAbschnitte ?? [];
-  if (abschnitte.length === 1 && Math.abs(abschnitte[0].betrag - e.plan) < 0.5) t += `Plan ${eur(e.plan)} im Monat: ${aufteilung}.`;
-  else {
-    if (abschnitte.length) t += `Plan ${j.jahr} im Monat: ${abschnitte.map((a) => `${monateText(a.von, a.bis)} ${eur(a.betrag)}`).join(", ")}. `;
-    t += `${ab} ${eur(e.plan)}: ${aufteilung}.`;
-  }
-  if (e.korrekturBis) t += ` Bis ${datum(e.korrekturBis)} gilt der von Hand vorgegebene Wert.`;
-  return t;
+/**
+ * Satz unter der Jahreskarte: Schnitt seit Beginn der Zählung gegen den Monatsplan, der jetzt gilt. Es ist derselbe
+ * Monatsplan wie im Jahresplan der Karte (ein Stand); dazu, woraus er sich ergibt.
+ */
+function grundText(e) {
+  const aufteilung = `Ausgaben ${eur(e.bedarf)}, davon ${eur(e.einnahmen)} aus Einnahmen`;
+  return e.ist !== null && e.seit
+    ? `Im Schnitt seit ${datum(e.seit)} ${eur(e.ist)} im Monat entnommen${e.rechnung === "netto" ? " (Zuflüsse von außen abgezogen)" : ""}, geplant ${eur(e.plan)}: ${aufteilung}.`
+    : `Geplant ${eur(e.plan)} im Monat: ${aufteilung}.`;
 }
 function htmlJahr(stand, heute, { titel, mitMonaten }) {
   const j = entnahmenJahr(stand), e = ueberblick(stand, heute).entnahmen;
   if (!j) return `<section class="feld"><header><h2>${titel(new Date().getFullYear())}</h2>${marke("offen", "i-dot", URTEIL.offen.text)}</header>
-    <p class="satz">Es gibt noch keine gezählten Entnahmen. Sie erscheinen, sobald das Programm auf dem Surface Buchungen gelesen hat.</p>${mitMonaten ? `<p class="klein">${grundText(e)}</p>` : ""}</section>`;
+    <p class="satz">Es gibt noch keine gezählten Entnahmen. Sie erscheinen, sobald Buchungen aus dem Bank-Hub oder vom Surface da sind.</p>${mitMonaten ? `<p class="klein">${grundText(e)}</p>` : ""}</section>`;
   const ur = URTEIL[j.status === "offen" ? "beginnt" : j.status], d = j.differenz;
   const kern = Math.abs(d) < 0.5 ? "Genau im Plan" : d < 0 ? `${eur(-d)} unter Plan` : `${eur(d)} über Plan`;
   const seit = j.start > `${j.jahr}-01-01` ? ` Gezählt seit ${datum(j.start)}.` : "";
@@ -150,22 +144,23 @@ function htmlJahr(stand, heute, { titel, mitMonaten }) {
     const zurueck = j.monate.filter((m) => m.rein >= 0.5).map((m) => `${eur(m.rein)} im ${MONATSNAME[Number(m.monat.slice(5, 7)) - 1]}`);
     const z = stand.zaehlung ?? {};
     monate = `<h3>Je Monat</h3><svg class="zeichnung" data-zeichnung="monate" role="img" aria-label="Entnahmen je Monat ${j.jahr} gegen den Plan von ${eur(j.planMonat)} im Monat"></svg>
-      <p class="klein">${zurueck.length ? `Zurück kamen ${und(zurueck)}${j.brutto ? "; sie sind nicht abgezogen (Zählweise brutto)" : ""}. ` : ""}Gezählt ${z.buchungen ?? 0} Buchungen, ohne Überweisungen zwischen eigenen Konten (${z.umbuchungen ?? 0}), Wertpapiergeschäfte und doppelte Buchungen (${z.dubletten ?? 0}).</p>${htmlMonatsTabelle(ergebnis(stand))}`;
+      <p class="klein">${zurueck.length ? `Zurück kamen ${und(zurueck)}${j.brutto ? "; sie sind nicht abgezogen (Zählweise brutto)" : ""}. ` : ""}${z.quelle === "bankhub"
+        ? `Gezählt ${z.buchungen ?? 0} Buchungen aus dem Bank-Hub, ohne Überweisungen zwischen eigenen Konten (${(z.umbuchungen ?? 0) + (z.anSurface ?? 0)}), Wertpapiergeschäfte (${z.wertpapiere ?? 0}) und Buchungen, die du als keine Entnahme markiert hast (${z.markiert ?? 0}).`
+        : `Gezählt ${z.buchungen ?? 0} Buchungen, ohne Überweisungen zwischen eigenen Konten (${z.umbuchungen ?? 0}), Wertpapiergeschäfte und doppelte Buchungen (${z.dubletten ?? 0}).`}</p>${htmlMonatsTabelle(ergebnis(stand))}`;
   }
   return `<section class="feld"><header><h2>${titel(j.jahr)}</h2>${marke(ur.klasse, ur.icon, ur.text)}</header>
     <p class="kern">${kern}</p>
     <p class="satz">Bis heute ${eur(j.ist)} entnommen, geplant waren ${eur(j.soll)}.${seit}</p>
     <svg class="zeichnung" data-zeichnung="jahr" role="img" aria-label="Entnahmen ${j.jahr} aufsummiert: ${eur(j.ist)} bis heute gegen ${eur(j.soll)} laut Plan; Plan im Jahr ${eur(j.jahresplan)}"></svg>
     ${monate}
-    <div class="trio"><div><p class="was">Jahresplan</p><p class="wie">${eur(j.jahresplan)}</p></div><div><p class="was">Entnommen</p><p class="wie">${eur(j.ist)}</p></div>
+    <div class="trio"><div><p class="was">Plan bis heute</p><p class="wie">${eur(j.soll)}</p></div><div><p class="was">Entnommen</p><p class="wie">${eur(j.ist)}</p></div>
       <div><p class="was">${j.frei >= 0 ? "Noch frei" : "Darüber"}</p><p class="wie${j.frei < 0 ? " minus" : ""}">${eur(Math.abs(j.frei))}</p></div></div>
-    ${mitMonaten ? `<p class="klein">${grundText(e, j)}</p>` : ""}</section>`;
+    ${mitMonaten ? `<p class="klein">${grundText(e)}</p>` : ""}</section>`;
 }
 
 /** Alle gezählten Monate seit Beginn der Zählung als aufklappbare Tabelle (unter den Säulen der Jahreskarte). */
 function htmlMonatsTabelle(r) {
-  const zeilen = r.monate.map((m) => `<tr><td>${monat(m.monat)}</td><td class="r">${zahl(m.raus)}</td><td class="r">${m.rein > 0 ? zahl(m.rein) : "–"}</td></tr>`).join("")
-    + (r.korrektur ? `<tr class="jetzt"><td>${datum(r.korrektur.ab)} bis ${datum(r.korrektur.bis)}<span class="unter">von Hand vorgegeben</span></td><td class="r">${zahl(r.korrektur.betrag)}</td><td class="r">–</td></tr>` : "");
+  const zeilen = r.monate.map((m) => `<tr><td>${monat(m.monat)}</td><td class="r">${zahl(m.raus)}</td><td class="r">${m.rein > 0 ? zahl(m.rein) : "–"}</td></tr>`).join("");
   if (!zeilen) return "";
   return `<details class="klappe leise"><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span>Alle Monate als Tabelle</span></summary>
     <table class="tab"><thead><tr><th>Monat</th><th class="r">Entnahmen in €</th><th class="r">Zuflüsse</th></tr></thead><tbody>${zeilen}</tbody>
@@ -574,13 +569,10 @@ function zeichneJahr(svg, stand, W) {
   h += `<line class="grund" x1="${l}" y1="${f1(Y(0))}" x2="${x1}" y2="${f1(Y(0))}"/>`;
   const ersterTag = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334].map((d, i) => d + (i >= 2 && j.tageJahr === 366 ? 1 : 0));
   "JFMAMJJASOND".split("").forEach((b, i) => { const a = ersterTag[i], e = i < 11 ? ersterTag[i + 1] : j.tageJahr; h += `<text class="monat" x="${f1(X((a + e) / 2))}" y="${H - 4}">${b}</text>`; });
-  // Plan: bis heute durchgezogen, danach gestrichelt; ein Knick an jedem Monatsersten, an dem sich der Plan ändert
-  const knicke = (a, b) => ersterTag.filter((t, i) => i > 0 && t > a && t < b && Math.abs(j.planMonate[i] - j.planMonate[i - 1]) > 0.5);
-  const linie = (klasse, punkte) => (punkte.length === 2
-    ? `<line class="${klasse}" x1="${f1(X(punkte[0][0]))}" y1="${f1(Y(punkte[0][1]))}" x2="${f1(X(punkte[1][0]))}" y2="${f1(Y(punkte[1][1]))}"/>`
-    : `<path class="${klasse}" d="${punkte.map(([t, v], i) => `${i ? "L" : "M"}${f1(X(t))} ${f1(Y(v))}`).join(" ")}"/>`);
-  h += linie("plan", [[j.startTag, 0], ...knicke(j.startTag, j.heuteTag).map((t) => [t, j.planKurve[t]]), [j.heuteTag, j.soll]]);
-  h += linie("plan spaeter", [[j.heuteTag, j.soll], ...knicke(j.heuteTag, j.tageJahr - 1).map((t) => [t, j.planKurve[t]]), [j.tageJahr - 1, j.jahresplan]]);
+  // Plan: ein Stand (Monatsplan gleichmäßig über das Jahr), bis heute durchgezogen, danach gestrichelt
+  const planBis = (t) => j.planMonat * 12 / j.tageJahr * Math.max(0, t - j.startTag + 1);
+  h += `<line class="plan" x1="${f1(X(j.startTag))}" y1="${f1(Y(0))}" x2="${f1(X(j.heuteTag))}" y2="${f1(Y(planBis(j.heuteTag)))}"/>`;
+  h += `<line class="plan spaeter" x1="${f1(X(j.heuteTag))}" y1="${f1(Y(planBis(j.heuteTag)))}" x2="${f1(X(j.tageJahr - 1))}" y2="${f1(Y(j.jahresplan))}"/>`;
   let d = `M${f1(X(j.startTag))} ${f1(Y(0))}`;
   for (let t = j.startTag; t <= j.heuteTag; t++) d += ` L${f1(X(t))} ${f1(Y(j.kurve[t]))}`;
   h += `<path class="ist" d="${d}"/>`;

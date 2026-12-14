@@ -2,9 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, nrVon, ortszeit, WERTPAPIER } from "../public/lib/bankhub.js";
+import { hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage, nrVon, ortszeit, WERTPAPIER } from "../public/lib/bankhub.js";
 import { formAusPlan, planAusForm, gleich, wirksam } from "../public/lib/plan.js";
-import { ergebnis } from "../public/lib/stand.js";
+import { ergebnis, entnahmenJahr } from "../public/lib/stand.js";
 import { muster } from "./_muster.mjs";
 import { hubDaten, bankhubLaden, ID } from "./_bankhub-muster.mjs";
 
@@ -114,6 +114,37 @@ test("Weg der Entnahmen: Hauptweg, andere Wege, nicht gezählte Buchungen, Vergl
   assert.deepEqual(e.markiert.map((m) => [m.id, m.betrag, m.anText]), [[auto, 12000, "Autohaus Muster"], [haus, 3000, "Sparkasse Muster …0042"]]);
   assert.ok(e.andere.every((a) => a.id && a.id !== auto), "Einzelbuchungen tragen ihre Kennung");
   assert.deepEqual([e.monate[2].weg, e.monate[7].andere], [0, 0], "März und August ohne die markierten Buchungen");
+});
+
+test("Entnahmen aus dem Hub als Tagessummen: dieselbe Zählung wie die Prüfung", () => {
+  const d = hubDaten(), auswahl = [ID.a, ID.b, ID.c], opt = { auswahl, heute: HEUTE, surfaceNr: ["…0055"] };
+  let h = hubTage(d, opt);
+  const e = entnahmeWege(d, { ...opt, jahr: 2026 });
+  assert.deepEqual(h.zaehlung, { quelle: "bankhub", buchungen: 16, umbuchungen: 1, anSurface: 1, wertpapiere: 2, markiert: 0, dubletten: 0 }, "15 Abflüsse wie in der Prüfung, dazu ein Zufluss");
+  nahe(h.tage.reduce((s, t) => s + t.raus, 0), e.summe.abfluss, "Abfluss wie in der Prüfung");
+  nahe(h.tage.reduce((s, t) => s + t.rein, 0), 200, "Zufluss von außen (Dividende)");
+  assert.equal(h.tage[0].d, "2026-01-03", "ab der ersten Buchung der gewählten Konten"); assert.ok(h.tage.every((t, i) => i === 0 || t.d > h.tage[i - 1].d), "je Tag eine Zeile, sortiert");
+  assert.ok(h.tage.every((t) => t.d <= HEUTE), "nichts nach heute"); ohneIban(h, "hubTage");
+  for (const t of h.tage) assert.deepEqual(Object.keys(t), ["d", "raus", "rein"], "nur Tag und Summen, keine Einzelbuchungen");
+  // markierte Buchungen zählen nicht
+  const auto = d.umsaetze.find((u) => u.verwendungszweck === "Rechnung 4711").id;
+  h = hubTage(d, { ...opt, ausgenommen: [auto] });
+  assert.equal(h.zaehlung.markiert, 1); nahe(h.tage.reduce((s, t) => s + t.raus, 0), e.summe.abfluss - 12000, "ohne die markierte Buchung");
+  // erste Buchung ohne Abfluss (nur Wertpapier): der Tag steht mit 0 darin
+  h = hubTage(d, { auswahl: [ID.a], heute: "2026-01-02" });
+  assert.deepEqual(h.tage, []);
+  const nurWp = hubDaten(); nurWp.umsaetze = nurWp.umsaetze.filter((u) => u.buchungstag >= "2026-05-12");
+  h = hubTage(nurWp, { auswahl: [ID.a], heute: HEUTE });
+  assert.deepEqual(h.tage[0], { d: "2026-05-12", raus: 0, rein: 0 }, "Wertpapierkauf zählt nicht, beginnt aber die Zählung");
+  assert.deepEqual(hubTage(d, { auswahl: [], heute: HEUTE }).tage, [], "nichts gewählt");
+  // Buchungen reichen ins Vorjahr: gezählt ab 1. Januar, das Vorjahr zählt nicht
+  const mitVorjahr = hubDaten(); mitVorjahr.umsaetze.unshift({ ...mitVorjahr.umsaetze[0], id: "muster-vorjahr", buchungstag: "2025-12-15", valuta: "2025-12-15" });
+  h = hubTage(mitVorjahr, opt);
+  assert.deepEqual(h.tage[0], { d: "2026-01-01", raus: 0, rein: 0 }); nahe(h.tage.reduce((s, t) => s + t.raus, 0), e.summe.abfluss, "Vorjahr nicht gezählt");
+  assert.equal(h.zaehlung.buchungen, 16);
+  // in der Rechnung: Entnommen im Jahr = Abfluss der Prüfung (brutto)
+  const st = { ...stand(), tage: hubTage(d, opt).tage };
+  nahe(entnahmenJahr(st).ist, e.summe.abfluss, "Jahreskarte = Prüfung");
 });
 
 test("Plan: Wahl der Hub-Konten und Weg der Entnahmen hin und zurück", async () => {
