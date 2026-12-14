@@ -2,7 +2,7 @@
 // Aufbau jeder Karte: zuerst die Kernaussage (groß), darunter ein Satz, dann die Zeichnung und die Zahlen dazu.
 // Breiten von Balken stehen als SVG-Attribute im HTML (die Content-Security-Policy verbietet Inline-Styles);
 // Kurven werden in echter Pixelbreite gezeichnet (zeichne).
-import { eur, prozent, prozentVz, zahl, monat, monatJahr, datum, ergebnis, ueberblick, entnahmenJahr, quoteText, fehlbetrag, EREIGNIS_WORT } from "./lib/stand.js";
+import { eur, prozent, prozentVz, zahl, monat, monatJahr, datum, ergebnis, ueberblick, entnahmenJahr, quoteText, fehlbetrag, tageZwischen, EREIGNIS_WORT } from "./lib/stand.js";
 import { SCHLUESSEL } from "./lib/rechnung.js";
 import { vorhersage, vorhersageFluessig } from "./lib/plan.js";
 import { wegeFuerLuecke } from "./lib/optimierung.js";
@@ -216,6 +216,52 @@ function amEndeText(k, plan) {
   return `dann ${eur(k.restAmEnde)} zu tilgen${k.tilgungAus ? ` aus ${esc(KURZ(k.tilgungAus))}` : ""}`;
 }
 const chips = (l) => (l.filter(Boolean).length ? `<span class="chips">${l.filter(Boolean).map((t) => `<span class="chip">${t}</span>`).join("")}</span>` : "");
+/**
+ * Gesamtrendite je Jahr: aus dem Startwert zum Jahresbeginn (einmal im Jahr eingetragen), dem heutigen Wert von Depots
+ * und Konten und den Geldflüssen dazwischen. Nur mit Bank-Hub. Abgeschlossene Jahre stehen als Zeile darunter.
+ */
+function htmlGesamtrendite(r) {
+  if (!r.messung) return "";
+  const jahr = Number(String(r.istBis ?? r.heute).slice(0, 4)), start = r.startwerte ?? {}, liste = r.jahresrenditen ?? [];
+  const betrag = (x) => x.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const formular = (j) => `<form data-form="startwert" data-jahr="${j}" novalidate>
+      <div class="zeile"><label class="f b2"><span class="bez"><span>Stichtag</span></span><input class="eingabe ein" type="text" inputmode="numeric" name="tag" value="${start[j] ? datum(start[j].d) : `31.12.${j - 1}`}" autocomplete="off" aria-label="Stichtag des Startwerts ${j}"></label>
+        <label class="f b2"><span class="bez"><span>Wert in €</span></span><input class="eingabe ein" type="text" inputmode="decimal" name="wert" value="${start[j] ? betrag(start[j].wert) : ""}" autocomplete="off" aria-label="Startwert ${j} in Euro"></label></div>
+      <p class="klein" data-meldung aria-live="polite"></p>
+      <div class="reihe"><button class="knopf zweit schmal" type="submit">Übernehmen</button></div></form>`;
+  const x = liste.find((y) => y.jahr === jahr);
+  let jetzt;
+  if (!start[jahr]) jetzt = `<h3>Gesamtrendite ${jahr}</h3>
+      <p class="satz">Dafür braucht die App einmal im Jahr den Wert von Depots und Konten zum Jahresbeginn. Zuflüsse und Entnahmen kennt sie aus den Buchungen im Bank-Hub.</p>${formular(jahr)}`;
+  else if (!x) jetzt = `<h3>Gesamtrendite ${jahr}</h3>
+      <p class="satz">Der Startwert vom ${datum(start[jahr].d)} ist eingetragen: ${eur(start[jahr].wert)}. Die Rendite steht hier, sobald die Buchungen aus dem Bank-Hub geladen sind.</p>
+      <details class="klappe leise"><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span class="name">Startwert ${jahr} ändern</span></summary>${formular(jahr)}</details>`;
+  else {
+    const spaet = x.ersteBuchung && tageZwischen(x.von, x.ersteBuchung) > 35;
+    const probe = (x.probe ?? []).map((k) => `<li><span class="name">${esc(k.name)}<span class="unter">${esc([k.bank, k.nr].filter(Boolean).join(", "))}</span></span><span class="wert">${betrag(k.saldo)} €</span></li>`).join("");
+    jetzt = `<h3>Gesamtrendite ${jahr} bisher</h3>
+      <div class="trio" data-jahr-rendite="${jahr}"><div><p class="was">Rendite</p><p class="wie ${x.rendite === null ? "" : vz(x.rendite)}">${x.rendite === null ? "–" : prozentVz(x.rendite)}</p></div>
+        <div><p class="was">Gewinn</p><p class="wie ${vz(x.gewinn)}">${eur(x.gewinn)}</p></div>
+        <div><p class="was">Tage</p><p class="wie">${x.tage}</p></div></div>
+      <dl class="angaben" data-jahr-angaben><div><dt>Startwert am ${datum(x.von)}</dt><dd>${eur(x.start)}</dd></div>
+        <div><dt>Zuflüsse von außen</dt><dd>${eur(x.zu)}</dd></div>
+        <div><dt>Entnahmen und andere Abflüsse</dt><dd>${eur(x.ab)}</dd></div>
+        <div><dt>Wert am ${datum(x.bis)}</dt><dd>${eur(x.ende)}</dd></div>
+        <div><dt>Im Schnitt gebundenes Kapital</dt><dd>${eur(x.kapital)}</dd></div>
+        <div><dt>Im Gewinn: erkannte Zinsen und Ausschüttungen</dt><dd>${eur(x.ertraege ?? 0)}</dd></div></dl>
+      <p class="klein">Gewinn: Wert heute minus Startwert, plus Abflüsse, minus Zuflüsse. Rendite: Gewinn geteilt durch das im Schnitt gebundene Kapital; jeder Geldfluss zählt ab seinem Buchungstag (${x.buchungen} ${x.buchungen === 1 ? "Buchung" : "Buchungen"} aus dem Bank-Hub). Zinsen und Ausschüttungen sind Gewinn, kein Zufluss.</p>
+      ${spaet ? `<p class="klein achtung" data-jahr-warnung>Die Buchungen im Bank-Hub beginnen erst am ${datum(x.ersteBuchung)}. Geldflüsse davor fehlen; die Rendite ist so nicht belastbar.</p>` : ""}
+      ${probe ? `<details class="klappe leise" data-probe><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span class="name">Probe: Kontostände am ${datum(x.von)}</span></summary><ul class="liste">${probe}</ul>
+        <p class="klein">Aus dem heutigen Stand und allen Buchungen seither zurückgerechnet. Stimmen sie mit deinem Kontoauszug überein, sind die Buchungen im Bank-Hub vollständig.</p></details>` : ""}
+      <details class="klappe leise"><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span class="name">Startwert ${jahr} ändern</span></summary>${formular(jahr)}<p class="klein">Ein leerer Wert entfernt den Startwert.</p></details>`;
+  }
+  const frueher = liste.filter((y) => y.jahr !== jahr);
+  const tabelle = frueher.length ? `<h3>Frühere Jahre</h3>
+      <table class="tab eng" data-jahre><thead><tr><th>Jahr</th><th class="r">Startwert</th><th class="r">Gewinn</th><th class="r">Rendite</th></tr></thead><tbody>${frueher.map((y) => `<tr><td>${y.jahr}${y.fest ? "" : `<span class="unter">vorläufig, bis ${datum(y.bis)}</span>`}</td><td class="r">${zahl(y.start)}</td><td class="r ${vz(y.gewinn)}">${zahl(y.gewinn)}</td><td class="r ${y.rendite === null ? "" : vz(y.rendite)}">${y.rendite === null ? "–" : prozentVz(y.rendite)}</td></tr>`).join("")}</tbody></table>
+      ${frueher.some((y) => !y.fest) ? `<p class="klein">Ein Jahr ist abgeschlossen, sobald der Startwert des Folgejahrs eingetragen ist.</p>` : ""}` : "";
+  return jetzt + tabelle;
+}
+
 export function htmlVermoegen(stand) {
   const r = ergebnis(stand), plan = r.plan;
   const klassen = klassenVon(r);
@@ -281,7 +327,7 @@ export function htmlVermoegen(stand) {
     <section class="feld"><header><h2>Konten</h2><span class="rechts">${eur(r.konten)}</span></header><ul class="liste">${konten}</ul></section>
     ${werte ? `<section class="feld"><header><h2>Immobilien und weitere Werte</h2><span class="rechts">${eur(r.weitere)}</span></header><ul class="liste mit-farbe">${werte}</ul></section>` : ""}
     ${schulden ? `<section class="feld"><header><h2>Darlehen</h2><span class="rechts">−${eur(r.schuldenHeute)}</span></header><ul class="liste">${schulden}</ul></section>` : ""}
-    <section class="feld"><header><h2>Wertentwicklung</h2></header>${entwicklung}</section>`;
+    <section class="feld" data-wertentwicklung><header><h2>Wertentwicklung</h2></header>${htmlGesamtrendite(r)}${r.messung ? `<h3>Seit Beginn der Messung</h3>` : ""}${entwicklung}</section>`;
 }
 
 // ---------------------------------------------------------------- Entnahmen
@@ -515,13 +561,15 @@ function htmlRendite(r) {
   const tageText = (n) => `${n} ${n === 1 ? "Tag" : "Tage"}`; // kurz, damit die Tabelle bis 320 px passt
   const erreicht = (x) => (!x || !(x.tage > 0) ? zelle(null) : x.proJahr !== null ? zelle(x.proJahr, "pro Jahr") : zelle(x.gesamt, tageText(x.tage)));
   const kauf = (wert, einstand) => zelle(einstand > 0 ? (wert - einstand) / einstand : null);
+  const jr = (r.jahresrenditen ?? [])[0] ?? null; // das jüngste Jahr mit Startwert
   const summeFl = fl.reduce((s, k) => s + k.fluessig, 0), zielFl = summeFl > 0 ? fl.reduce((s, k) => s + k.fluessig * k.rendite, 0) / summeFl : 0;
   const zeilen = fl.map((k) => `<tr><td><span class="name-farbe ${kl(k.name)}"><span class="farbe"></span>${esc(KURZ(k.name))}</span></td><td class="r">${satzProzent(k.rendite)}</td>${erreicht(m?.klassen?.[SCHLUESSEL[k.name]])}${kauf(k.wertMitEinstand, k.einstand)}</tr>`).join("")
-    + `<tr class="summe"><td>Zusammen</td><td class="r">${satzProzent(zielFl)}</td>${!r.hatVerlauf ? zelle(null) : r.twrProJahr !== null ? zelle(r.twrProJahr, "pro Jahr") : zelle(r.twr, tageText(r.verlaufTage))}${kauf(r.wertMitEinstand, r.einstand)}</tr>`;
+    + `<tr class="summe"><td>Zusammen</td><td class="r">${satzProzent(zielFl)}</td>${!r.hatVerlauf ? zelle(null) : r.twrProJahr !== null ? zelle(r.twrProJahr, "pro Jahr") : zelle(r.twr, tageText(r.verlaufTage))}${kauf(r.wertMitEinstand, r.einstand)}</tr>`
+    + (jr && jr.rendite !== null ? `<tr class="summe" data-rendite-jahr><td>${jr.jahr} gesamt</td><td class="r">${satzProzent(zielFl)}</td>${jr.proJahr !== null ? zelle(jr.proJahr, "pro Jahr") : zelle(jr.rendite, tageText(jr.tage))}<td class="r"></td></tr>` : "");
   const ertraege = m ? Object.values(m.klassen).reduce((s, x) => s + (x.ausschuettung ?? 0), 0) : 0;
   const hinweis = !m ? "Erreicht wird gemessen, sobald Konten aus dem Bank-Hub mitzählen."
     : !(m.tage > 0) ? `Die Messung beginnt mit dem Datenstand vom ${datum(m.erster ?? r.heute)}. Mit den nächsten Bankdaten steht hier, was jede Klasse gebracht hat, und ab 180 Tagen ein Wert pro Jahr.`
-    : `Erreicht: gemessen vom ${datum(m.seit)} bis ${datum(m.bis)} am Wert je Stück der Depotpositionen, gewichtet nach ihrem Wert. Käufe und Verkäufe zählen nicht als Rendite. ${ertraege >= 0.5 ? `Eingerechnet sind ${eur(ertraege)} Zinsen und Ausschüttungen aus den Buchungen im Bank-Hub.` : "Zinsen und Ausschüttungen, die sich einem Papier zuordnen lassen, gab es in den Buchungen im Bank-Hub nicht."}${m.ausOhne >= 0.5 ? ` Weitere ${eur(m.ausOhne)} ließen sich keinem Papier sicher zuordnen und fehlen hier.` : ""}${m.tage < 180 ? " Unter 180 Tagen steht die Entwicklung im genannten Zeitraum, noch kein Jahreswert." : ""}`;
+    : `Erreicht: gemessen vom ${datum(m.seit)} bis ${datum(m.bis)} am Wert je Stück der Depotpositionen, gewichtet nach ihrem Wert. Käufe und Verkäufe zählen nicht als Rendite. ${ertraege >= 0.5 ? `Eingerechnet sind ${eur(ertraege)} Zinsen und Ausschüttungen aus den Buchungen im Bank-Hub.` : "Zinsen und Ausschüttungen, die sich einem Papier zuordnen lassen, gab es in den Buchungen im Bank-Hub nicht."}${m.ausOhne >= 0.5 ? ` Weitere ${eur(m.ausOhne)} ließen sich keinem Papier zuordnen; sie zählen zur Rendite zusammen, aber zu keiner Klasse.` : ""}${m.tage < 180 ? " Unter 180 Tagen steht die Entwicklung im genannten Zeitraum, noch kein Jahreswert." : ""}`;
   const objekte = r.objekte.map((o) => {
     const miete = (plan.einnahmen ?? []).filter((e) => o.id !== null && e.objekt === o.id).reduce((s, e) => s + e.betrag, 0) * 12;
     const annahme = Math.pow(o.q, 12) - 1;
@@ -531,7 +579,7 @@ function htmlRendite(r) {
       <p class="satz">Ziel ist deine Annahme, erreicht ist gemessen.</p>
       <h3>Flüssiges Vermögen</h3>
       <table class="tab eng" data-rendite="fluessig"><thead><tr><th>Klasse</th><th class="r">Ziel p.  a.</th><th class="r">Erreicht</th><th class="r">Seit Kauf</th></tr></thead><tbody>${zeilen}</tbody></table>
-      <p class="klein" data-rendite="hinweis">${hinweis} Seit Kauf: Wert der Depotpositionen gegen ihren Einstand, ohne Zeitbezug.</p>
+      <p class="klein" data-rendite="hinweis">${hinweis} Seit Kauf: Wert der Depotpositionen gegen ihren Einstand, ohne Zeitbezug.${jr && jr.rendite !== null ? ` „${jr.jahr} gesamt“: aus dem Startwert vom ${datum(jr.von)}, dem Wert am ${datum(jr.bis)} und den Geldflüssen dazwischen (siehe Vermögen).` : ""}</p>
       ${objekte ? `<h3>Immobilien und weitere Werte</h3>
       <table class="tab eng" data-rendite="objekte"><thead><tr><th>Objekt</th><th class="r">Annahme</th><th class="r">Miete ÷ Wert</th></tr></thead><tbody>${objekte}</tbody></table>
       <p class="klein">Annahme: Wertzuwachs im Jahr. Der Wert ist eingetragen und wächst nach der Annahme; gemessen wird er nicht. Miete ÷ Wert: Jahresmiete laut Plan gegen den heutigen Wert, vor Kosten und Zinsen.</p>` : ""}</section>`;

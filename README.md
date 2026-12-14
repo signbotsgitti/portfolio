@@ -12,7 +12,7 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 2.5 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 2.6 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Banken (Konten und Depots)
@@ -68,12 +68,20 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     Punkt nach außen ging. Daraus rechnet sie zeitgewichtet die Rendite von Depots und Konten zusammen und je
     Assetklasse: Wert je Stück am Ende gegen den Anfang, gewichtet mit dem Wert am Anfang. Käufe und Verkäufe zählen
     so nicht als Rendite. Eingehende Zinsen und Ausschüttungen gelten als Ertrag, nicht als Zufluss; einer Klasse
-    werden sie zugerechnet, wenn ISIN oder WKN im Buchungstext steht (höchstens 15 % des Positionswerts), sonst zählen
-    sie vorsichtshalber wie Geld von außen. Ab 180 gemessenen Tagen gibt es einen Wert pro Jahr. Ändern sich die
+    werden sie zugerechnet, wenn ISIN oder WKN im Buchungstext steht (höchstens 15 % des Positionswerts); sonst zählen
+    sie zur Rendite zusammen, aber zu keiner Klasse. Ab 180 gemessenen Tagen gibt es einen Wert pro Jahr. Ändern sich die
     gezählten Konten, beginnt die Messung an dieser Stelle neu. Unter Plan steht je Klasse „Ziel“ (Annahme) gegen
     „Erreicht“ (gemessen) und „Seit Kauf“ (Wert gegen Einstand); für Objekte Annahme und Miete ÷ Wert. Die Messpunkte
     liegen im Fach `messung` (verschlüsselt; alle der letzten 45 Tage, davor der letzte je Monat). Ohne Bank-Hub
     bleibt es bei der Rendite aus dem Verlauf, den das Surface mitliefert.
+  - **Gesamtrendite je Jahr:** Einmal im Jahr trägt man unter Vermögen → Wertentwicklung den Wert von Depots und
+    Konten zum Jahresbeginn ein (Stichtag und Betrag; er steht nur in der verschlüsselten Messung). Die App rechnet
+    daraus die Rendite des Jahres (`jahresrendite` in `public/lib/bankhub.js`): Gewinn = Wert heute − Startwert +
+    Abflüsse − Zuflüsse, geteilt durch das im Schnitt gebundene Kapital (jeder Geldfluss zählt ab seinem Buchungstag).
+    Zinsen und Ausschüttungen sind Gewinn, kein Zufluss. Ein Jahr ist abgeschlossen, sobald der Startwert des
+    Folgejahrs eingetragen ist; es endet dann an diesem Wert. Als Probe zeigt die App die Kontostände der Hub-Konten
+    zum Stichtag, zurückgerechnet aus dem heutigen Stand und allen Buchungen seither, und sie warnt, wenn die
+    Buchungen im Hub erst deutlich nach dem Stichtag beginnen.
   - **Rückkopplung:** „Was wäre, wenn“ bekommt ab 180 gemessenen Tagen den Fall „Renditen wie erreicht“. Unter
     Reichweite steht neben dem Betrag, der ohne Lücke möglich ist, die Entnahme, die in 9 von 10 Verläufen hält
     (größter gleichbleibender Betrag zum Leben, bei dem das Vermögen in 90 % von 1.000 Verläufen nicht aufgebraucht wird).

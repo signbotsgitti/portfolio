@@ -5,6 +5,7 @@
 // Kontostand), und im Plan die Kennungen der gewählten Konten.
 
 import { SCHLUESSEL } from "./rechnung.js";
+import { tageZwischen } from "./messung.js";
 
 /** Adresse des Moduls; gleiche Adresse wie Tragweite (…github.io), deshalb mit script-src 'self' erlaubt. */
 export const MODUL = "/bankhub/lib/anbindung-v1.js";
@@ -173,9 +174,10 @@ function kennung(text) {
  * Konten: Kontostände aus dem Hub werden um die Buchungen nach dem Tag der Bankdaten zurückgerechnet, damit Depots
  * und Konten zum selben Tag bewertet sind. Seit dem vorigen Punkt (vorher) zählt als Fluss nach außen, was die
  * Regeln als Entnahme oder Zufluss sehen (auch als „keine Entnahme“ Markiertes: Es hat die Konten verlassen).
- * Erträge werden einem Papier zugeordnet, wenn ISIN oder WKN im Text steht und der Betrag höchstens 15 % seines
- * Werts ist; ohne Papier mit „Zins“ im Text als Zinsen der Konten (höchstens 2 % der Kontostände). Alles andere
- * zählt wie Geld von außen, damit die Rendite nicht überschätzt wird.
+ * Erträge (Zinsen, Ausschüttungen) sind Rendite und kein Fluss. Einem Papier werden sie zugeordnet, wenn ISIN oder
+ * WKN im Text steht und der Betrag höchstens 15 % seines Werts ist; ohne Papier mit „Zins“ im Text als Zinsen der
+ * Konten (höchstens 2 % der Kontostände). Was sich so nicht zuordnen lässt, zählt zur Rendite zusammen, aber zu
+ * keiner Klasse (ausOhne). Ein „Ertrag“ über 5 % des ganzen Werts gilt als Geld von außen.
  * seit: Tag, ab dem die Buchungen geladen sind. Liegt der vorige Punkt davor oder haben sich die gemessenen Konten
  * geändert, beginnt die Messung mit diesem Punkt neu (neu: 1). Ergebnis ohne IBANs und ohne Texte.
  */
@@ -216,7 +218,8 @@ export function messpunkt(stand, daten, { auswahl = [], surfaceNr = [], vorher =
       const wertVorher = isin ? vorher.pos?.[isin]?.[1] ?? 0 : 0;
       if (isin && wertVorher > 0 && b <= 0.15 * wertVorher) aus[isin] = cent((aus[isin] ?? 0) + b);
       else if (!isin && /zins/i.test(text) && b <= 0.02 * Math.max(0, vorher.kon ?? 0)) zins += b;
-      else { ausOhne += b; nf -= b; }
+      else if (b <= ERTRAG_HOECHSTENS * Math.max(0, (vorher.dep ?? 0) + (vorher.kon ?? 0))) ausOhne += b;
+      else nf -= b;
     }
   }
   p.nf = cent(nf);
@@ -224,6 +227,74 @@ export function messpunkt(stand, daten, { auswahl = [], surfaceNr = [], vorher =
   if (zins) p.zins = cent(zins);
   if (ausOhne) p.ausOhne = cent(ausOhne);
   return p;
+}
+
+/** Ein als Ertrag erkannter Eingang über diesem Anteil des ganzen Werts gilt als Geld von außen (kein Ertrag ist so groß). */
+const ERTRAG_HOECHSTENS = 0.05;
+
+/**
+ * Gesamtrendite zwischen zwei Stichtagen aus Startwert, Endwert und den Geldflüssen dazwischen.
+ * start, ende: { d, wert } (Wert von Depots und Konten zusammen). Geldflüsse: Buchungen der gewählten Konten nach
+ * start.d bis ende.d, die nach den Regeln nach außen gehen oder von außen kommen (auch als „keine Entnahme“
+ * Markiertes; Zinsen und Ausschüttungen nicht, sie sind Ertrag).
+ * Gewinn = Endwert − Startwert + Abflüsse − Zuflüsse. Rendite = Gewinn geteilt durch das im Schnitt gebundene Kapital:
+ * Startwert, ab ihrem Buchungstag vermehrt um jeden Zufluss und vermindert um jeden Abfluss.
+ * Ergebnis: { von, bis, tage, start, ende, zu, ab, ertraege (erkannte Zinsen und Ausschüttungen, im Gewinn enthalten),
+ * gewinn, kapital, rendite (null, wenn nicht rechenbar), buchungen,
+ * ersteBuchung (früheste geladene Buchung der gewählten Konten: liegt sie deutlich nach von, fehlen Geldflüsse) }.
+ */
+export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = [] } = {}) {
+  const T = tageZwischen(start.d, ende.d);
+  if (!(T > 0) || !(start.wert > 0)) return null;
+  const { art } = regeln(daten, { auswahl, surfaceNr, ausgenommen: [] });
+  let zu = 0, ab = 0, gewichtet = 0, buchungen = 0, ertraege = 0, erste = null;
+  for (const u of daten?.umsaetze ?? []) {
+    const a = u.buchungstag ? art(u) : null, b = Math.abs(Number(u.betrag));
+    if (a === null || !Number.isFinite(b)) continue;
+    if (!erste || u.buchungstag < erste) erste = u.buchungstag;
+    if (u.buchungstag <= start.d || u.buchungstag > ende.d) continue;
+    const f = a === "zaehlt" ? (u.richtung === "ausgang" ? b : -b) : a === "ertrag" && b > ERTRAG_HOECHSTENS * start.wert ? -b : 0; // hinaus positiv
+    if (!f) { if (a === "ertrag") ertraege += b; continue; }
+    buchungen++;
+    if (f > 0) ab += f; else zu -= f;
+    gewichtet += f * (T - tageZwischen(start.d, u.buchungstag)) / T;
+  }
+  const gewinn = ende.wert - start.wert + ab - zu, kapital = start.wert - gewichtet;
+  return { von: start.d, bis: ende.d, tage: T, start: cent(start.wert), ende: cent(ende.wert), zu: cent(zu), ab: cent(ab), ertraege: cent(ertraege), gewinn: cent(gewinn), kapital: cent(kapital),
+    rendite: kapital > 0 ? gewinn / kapital : null, buchungen, ersteBuchung: erste };
+}
+
+/**
+ * Gesamtrendite je Jahr mit Startwert. start: { "2026": { d, wert }, … } (vom Nutzer eingetragen, Wert von Depots und
+ * Konten zum Jahresbeginn). Ein Jahr endet am Startwert des Folgejahrs (dann fest: 1); das laufende Jahr (das Jahr
+ * des Messpunkts) am Messpunkt, also „bisher“. Gerechnet wird nur, wenn die Buchungen bis zum Startwert zurück
+ * geladen sind (geladenSeit); sonst bleibt das letzte Ergebnis stehen (jahreAlt), solange der Startwert derselbe ist.
+ * Beim laufenden Jahr steht als Probe dabei, welche Kontostände sich für den Stichtag zurückrechnen lassen.
+ */
+export function jahreMitStart(daten, { start = {}, jahreAlt = {}, punkt, auswahl = [], surfaceNr = [], geladenSeit = null, konten = [], heute = null } = {}) {
+  const jahre = {}, jetzt = Number(String(punkt.d).slice(0, 4));
+  for (const j of Object.keys(start).sort()) {
+    const s = start[j], n = start[String(Number(j) + 1)];
+    const ende = n ? { d: n.d, wert: n.wert } : Number(j) === jetzt ? { d: punkt.d, wert: punkt.dep + punkt.kon } : null;
+    const r = ende && (!geladenSeit || s.d >= geladenSeit) ? jahresrendite(daten, { start: s, ende, auswahl, surfaceNr }) : null;
+    if (r) jahre[j] = { ...r, ...(n ? { fest: 1 } : { probe: kontenAm(daten, konten, s.d, heute) }) };
+    else if (jahreAlt[j] && jahreAlt[j].von === s.d && jahreAlt[j].start === cent(s.wert)) jahre[j] = jahreAlt[j];
+  }
+  return jahre;
+}
+
+/**
+ * Probe für den Startwert: die Kontostände der Hub-Konten am Tag d, aus dem heutigen Stand und allen Buchungen danach
+ * zurückgerechnet. konten: Konten des Datenstands mit hubId (aus mitBankhub). Stimmen sie mit dem Kontoauszug überein,
+ * sind die Buchungen im Hub seit d vollständig. Ergebnis: [{ name, bank, nr, saldo }].
+ */
+export function kontenAm(daten, konten, d, heute) {
+  const spaeter = new Map();
+  for (const u of daten?.umsaetze ?? []) {
+    const b = Math.abs(Number(u.betrag));
+    if (u.buchungstag > d && (!heute || u.buchungstag <= heute) && Number.isFinite(b)) spaeter.set(u.konto_id, (spaeter.get(u.konto_id) ?? 0) + (u.richtung === "ausgang" ? -b : b));
+  }
+  return (konten ?? []).filter((k) => k.hubId).map((k) => ({ name: k.name, bank: k.bank ?? null, nr: k.nr ?? null, saldo: cent((k.saldo ?? 0) - (spaeter.get(k.hubId) ?? 0)) }));
 }
 
 /**

@@ -444,6 +444,9 @@ export function rechne(stand) {
   let hatVerlauf = verlauf.length >= 2 && verlaufTage >= 1;
   let ertragSeitStart = hatVerlauf ? depots + konten - verlauf[0].gesamt + nettoVerlauf : null;
   let twr = hatVerlauf ? twrFaktor - 1 : null, twrProJahr = hatVerlauf && verlaufTage >= 180 ? Math.pow(twrFaktor, 365.25 / verlaufTage) - 1 : null;
+  // Gesamtrendite je Jahr mit Startwert (gerechnet in der App aus den Buchungen im Bank-Hub, siehe jahreMitStart in lib/bankhub.js)
+  const jahresrenditen = Object.entries(stand.messungJahre ?? {}).map(([jahr, x]) => ({ jahr: Number(jahr), ...x,
+    proJahr: x.rendite !== null && x.rendite > -1 && x.tage >= 180 ? Math.pow(1 + x.rendite, 365.25 / x.tage) - 1 : null })).sort((a, b) => b.jahr - a.jahr);
   if (messung) {
     hatVerlauf = messung.tage >= 1; verlaufSeit = messung.seit ?? messung.erster ?? heute; verlaufTage = messung.tage;
     twr = messung.twr; twrProJahr = messung.twrProJahr; ertragSeitStart = messung.ertrag; nettoVerlauf = messung.fluss;
@@ -476,7 +479,7 @@ export function rechne(stand) {
   return {
     plan, heute, jahrHeute, geburtsjahr, alter: geburt === null || monatNr(geburt) === null ? null : Math.floor((monatNr(heute) - monatNr(geburt)) / 12), ende: plan.ende, endeJahr: jahrVon(plan.ende ?? heute),
     schuldenHeute, nettoVermoegen: gesamt - schuldenHeute, inflation: plan.inflation ?? 0, ereignisse: sim.ereignisse,
-    gesamt, depots, konten, weitere, klassen, renditeGewichtet, fluessig: summe(B.start), messung,
+    gesamt, depots, konten, weitere, klassen, renditeGewichtet, fluessig: summe(B.start), messung, jahresrenditen, startwerte: stand.messungStart ?? {},
     bedarfMonat: jetzt.summe, einnahmenMonat: jetzt.einnahmen, planPortfolioMonat: Math.max(0, jetzt.summe - jetzt.einnahmen), stufen,
     festModus: B.dazu ? "dazu" : "enthalten", festAnzahl: B.fix.length,
     istPortfolioMonat, istRechnung: brutto ? "brutto" : "netto", istSeit, istBis, istMonate, abfluss, zufluss, netto, monate,

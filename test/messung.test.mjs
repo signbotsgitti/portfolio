@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { auswertung, fuegeEin, duenne, vorgaenger, tageZwischen, VOLL_TAGE, JAHRESWERT_AB } from "../public/lib/messung.js";
-import { messpunkt, mitBankhub, hubKonten, regeln } from "../public/lib/bankhub.js";
+import { messpunkt, mitBankhub, hubKonten, regeln, jahresrendite, jahreMitStart, kontenAm } from "../public/lib/bankhub.js";
 import { wirksam, mitStand, vorhersage, vorhersageFluessig } from "../public/lib/plan.js";
 import { rechne } from "../public/lib/rechnung.js";
 import { erreichteRenditen, faelle, sichereEntnahme, verlaeufe } from "../public/lib/zufall.js";
@@ -103,8 +103,8 @@ test("Messpunkt aus Datenstand und Bank-Hub: Bewertung zum Tag der Bankdaten, Fl
   const spaet = { ...st, heute: "2026-12-07T18:00:00" };
   let p1 = messpunkt(spaet, d, { auswahl, surfaceNr: ["…0055"], vorher, seit: "2025-12-01", heute: "2026-12-07" });
   // Juli bis 7. Dezember: sechsmal Haushalt 3.000, Autohaus 12.000, Karte 89,90; nicht: Orderabrechnung, Übertrag an …0055; die Dividende (200) ist Ertrag
-  assert.equal(p1.neu, undefined); nahe(p1.nf, 6 * 3000 + 12000 + 89.9 - 200, "Abflüsse; die Dividende ohne ISIN zählt wie Geld von außen (−200)", 0.005);
-  assert.equal(p1.ausOhne, 200); assert.equal(p1.aus, undefined);
+  assert.equal(p1.neu, undefined); nahe(p1.nf, 6 * 3000 + 12000 + 89.9, "Abflüsse; die Dividende ist kein Fluss", 0.005);
+  assert.equal(p1.ausOhne, 200, "ohne ISIN: Ertrag zusammen, aber keiner Klasse zugeordnet"); assert.equal(p1.aus, undefined);
   // dieselbe Dividende mit ISIN im Text: der Position zugeordnet, kein Fluss
   const mitIsin = hubDaten(); mitIsin.umsaetze.find((u) => u.verwendungszweck === "Dividende").verwendungszweck = `Dividende ${eine.isin} Muster`;
   p1 = messpunkt(spaet, mitIsin, { auswahl, surfaceNr: ["…0055"], vorher, seit: "2025-12-01", heute: "2026-12-07" });
@@ -112,9 +112,11 @@ test("Messpunkt aus Datenstand und Bank-Hub: Bewertung zum Tag der Bankdaten, Fl
   // über die WKN erkannt; ein Betrag über 15 % des Positionswerts gilt nicht als Ausschüttung
   const mitWkn = hubDaten(); mitWkn.umsaetze.find((u) => u.verwendungszweck === "Dividende").verwendungszweck = `Ausschuettung WKN ${eine.wkn}`;
   assert.deepEqual(messpunkt(spaet, mitWkn, { auswahl, vorher, heute: "2026-12-07" }).aus, { [eine.isin]: 200 });
-  const zuGross = hubDaten(); Object.assign(zuGross.umsaetze.find((u) => u.verwendungszweck === "Dividende"), { verwendungszweck: `Ertrag ${eine.isin}`, betrag: String(Math.round(p0.pos[eine.isin][1] * 0.5)) });
-  p1 = messpunkt(spaet, zuGross, { auswahl, vorher, heute: "2026-12-07" });
-  assert.equal(p1.aus, undefined); assert.equal(p1.ausOhne, Math.round(p0.pos[eine.isin][1] * 0.5));
+  const zuGross = hubDaten(); Object.assign(zuGross.umsaetze.find((u) => u.verwendungszweck === "Dividende"), { verwendungszweck: `Ertrag ${eine.isin}`, betrag: String(Math.round(p0.pos[eine.isin][1] * 2)) });
+  p1 = messpunkt(spaet, zuGross, { auswahl, surfaceNr: ["…0055"], vorher, heute: "2026-12-07" });
+  const gross = Math.round(p0.pos[eine.isin][1] * 2);
+  assert.equal(p1.aus, undefined); assert.ok(gross > 0.05 * (vorher.dep + vorher.kon), "über 5 % des ganzen Werts");
+  assert.equal(p1.ausOhne, undefined); nahe(p1.nf, 6 * 3000 + 12000 + 89.9 - gross, "ein so großer „Ertrag“ gilt als Geld von außen", 0.005);
   // Zinsen auf dem Konto (ohne Papier): Zins der Konten
   const mitZins = hubDaten(); Object.assign(mitZins.umsaetze.find((u) => u.verwendungszweck === "Dividende"), { verwendungszweck: "Zinsen Tagesgeld", gegenpartei: { name: null, iban: null } });
   assert.equal(messpunkt(spaet, mitZins, { auswahl, vorher, heute: "2026-12-07" }).zins, 200);
@@ -184,4 +186,59 @@ test("Rückkopplung: Fall „Renditen wie erreicht“ und die Entnahme, die in 9
   assert.equal(await sichereEntnahme(st, { r, anzahl: 50, weiter: async () => false }), null);
   const arm = muster(); arm.depots = []; arm.konten = arm.konten.map((k) => ({ ...k, saldo: 0 })); arm.plan = { ...arm.plan, werte: [], einnahmen: [] };
   assert.deepEqual(await sichereEntnahme(arm, { anzahl: 50 }), { betrag: 0, ziel: 0.9, laeufe: 50, erreichbar: false });
+});
+
+test("Gesamtrendite eines Jahres: Gewinn aus Start, Ende und Geldflüssen; Rendite auf das im Schnitt gebundene Kapital", () => {
+  // 120.000 Start, 120.000 eingezahlt, 60.000 entnommen, Endwert 312.000: Gewinn 132.000; die Rendite hängt an den Tagen
+  const u = (tag, richtung, betrag, text = "Überweisung") => ({ id: `m-${tag}-${betrag}`, konto_id: ID.a, iban: IBAN.a, buchungstag: tag, betrag: String(betrag), richtung, gegenpartei: { name: "Muster Fremd", iban: "DE00999999999999999999" }, verwendungszweck: text });
+  const daten = (umsaetze) => ({ ...hubDaten(), umsaetze });
+  const start = { d: "2025-12-31", wert: 120000 }, ende = { d: "2026-12-31", wert: 312000 }, opt = { start, ende, auswahl: [ID.a] };
+  let r = jahresrendite(daten([u("2026-01-01", "eingang", 120000), u("2026-12-31", "ausgang", 60000)]), opt);
+  assert.deepEqual([r.von, r.bis, r.tage, r.start, r.ende, r.zu, r.ab, r.gewinn, r.buchungen], ["2025-12-31", "2026-12-31", 365, 120000, 312000, 120000, 60000, 132000, 2]);
+  nahe(r.kapital, 120000 + 120000 * 364 / 365, "Einzahlung fast das ganze Jahr gebunden, die Entnahme am letzten Tag gar nicht", 0.01); nahe(r.rendite, 132000 / r.kapital, "rund 55 %", 1e-6); assert.ok(Math.abs(r.rendite - 0.55) < 0.002);
+  r = jahresrendite(daten([u("2026-07-01", "eingang", 120000), u("2026-07-01", "ausgang", 60000)]), opt);
+  nahe(r.gewinn, 132000, "derselbe Gewinn"); nahe(r.kapital, 120000 + 60000 * 183 / 365, "ab 1. Juli 60.000 mehr gebunden", 0.01); assert.ok(Math.abs(r.rendite - 0.88) < 0.005, `rund 88 %: ${r.rendite}`);
+  // ohne Geldflüsse: einfache Rendite; Buchungen am Stichtag selbst und nach dem Ende zählen nicht
+  r = jahresrendite(daten([u("2025-12-31", "ausgang", 5000), u("2027-01-02", "ausgang", 7000)]), opt);
+  assert.deepEqual([r.buchungen, r.zu, r.ab], [0, 0, 0]); nahe(r.rendite, 1.6, "312.000 / 120.000 − 1"); assert.equal(r.ersteBuchung, "2025-12-31");
+  // Zinsen und Ausschüttungen sind Gewinn, kein Zufluss; ein „Ertrag“ über 5 % des Startwerts gilt als Geld von außen
+  r = jahresrendite(daten([u("2026-03-01", "eingang", 1800, "Zinsgutschrift"), u("2026-06-01", "eingang", 36000, "Zinsen und Rückfluss")]), opt);
+  assert.deepEqual([r.zu, r.ab, r.buchungen, r.ertraege], [36000, 0, 1, 1800]); nahe(r.gewinn, 312000 - 120000 - 36000, "die 1.800 € bleiben Gewinn");
+  // Umbuchungen zwischen gewählten Konten und Wertpapiergeschäfte sind keine Flüsse; andere Konten zählen nicht
+  r = jahresrendite({ ...hubDaten(), umsaetze: [...hubDaten().umsaetze] }, { start: { d: "2025-12-31", wert: 210000 }, ende: { d: "2026-12-07", wert: 190000 }, auswahl: [ID.a, ID.b, ID.c], surfaceNr: ["…0055"] });
+  nahe(r.ab, 12 * 3000 + 500 + 12000 + 89.9, "wie die Prüfung der Entnahmen (48.589,90)", 0.005); assert.equal(r.zu, 0); nahe(r.gewinn, 190000 - 210000 + r.ab, "Gewinn", 0.005);
+  assert.ok(r.kapital < 210000 && r.kapital > 210000 - r.ab, "gebundenes Kapital zwischen Start und Start minus Abflüsse");
+  // nicht rechenbar
+  assert.equal(jahresrendite(daten([]), { start, ende: { d: "2025-12-31", wert: 1 }, auswahl: [ID.a] }), null); assert.equal(jahresrendite(daten([]), { start: { d: "2025-12-31", wert: 0 }, ende, auswahl: [ID.a] }), null);
+  assert.equal(jahresrendite(daten([u("2026-01-01", "ausgang", 190000)]), opt).rendite, null, "mehr entnommen als da war: keine Rendite");
+});
+
+test("Jahre mit Startwert: laufendes Jahr bis zum Messpunkt, abgeschlossen mit dem Startwert des Folgejahrs; Probe der Kontostände", () => {
+  const d = hubDaten(), auswahl = [ID.a, ID.b, ID.c], st = mitBankhub(muster(), hubKonten(d), auswahl);
+  const punkt = { d: "2026-12-07", dep: 300000, kon: 110000 }, basis = { punkt, auswahl, surfaceNr: ["…0055"], geladenSeit: "2025-12-01", konten: st.konten, heute: "2026-12-07" };
+  let j = jahreMitStart(d, { ...basis, start: { 2026: { d: "2025-12-30", wert: 420000 } } });
+  assert.deepEqual(Object.keys(j), ["2026"]); assert.deepEqual([j[2026].von, j[2026].bis, j[2026].ende, j[2026].fest], ["2025-12-30", "2026-12-07", 410000, undefined]);
+  nahe(j[2026].gewinn, 410000 - 420000 + 48589.9, "Gewinn bisher", 0.005);
+  // Probe: Hub-Konten am Stichtag = heutiger Stand plus alles, was seither abging (Girokonto: 12 × 3.000 + 12.000 + 89,90 + 9.000 Order + 1.000 Übertrag ... je nach Konto)
+  const probe = j[2026].probe; assert.deepEqual(probe.map((k) => k.nr).sort(), st.konten.filter((k) => k.hubId).map((k) => k.nr).sort());
+  assert.deepEqual(probe, kontenAm(d, st.konten, "2025-12-30", "2026-12-07")); assert.ok(!/DE00\d{6}/.test(JSON.stringify(j)), "keine IBAN");
+  const giro = st.konten.find((k) => k.hubId === ID.a), nachher = d.umsaetze.filter((u) => u.konto_id === ID.a && u.buchungstag > "2025-12-30" && u.buchungstag <= "2026-12-07").reduce((s, u) => s + Math.abs(Number(u.betrag)) * (u.richtung === "ausgang" ? -1 : 1), 0);
+  nahe(probe.find((k) => k.nr === giro.nr).saldo, giro.saldo - nachher, "zurückgerechnet", 0.005);
+  // Startwert des Folgejahrs: 2026 endet dort und ist fest; 2027 läuft erst, wenn der Messpunkt in 2027 liegt
+  const zwei = { 2026: { d: "2025-12-30", wert: 420000 }, 2027: { d: "2026-12-31", wert: 405000 } };
+  j = jahreMitStart(d, { ...basis, start: zwei });
+  assert.deepEqual([j[2026].bis, j[2026].ende, j[2026].fest, j[2026].probe, j[2027]], ["2026-12-31", 405000, 1, undefined, undefined]);
+  nahe(j[2026].ab, 48589.9 + 3000, "bis Jahresende, mit der Buchung vom 20. Dezember", 0.005);
+  j = jahreMitStart(d, { ...basis, start: zwei, punkt: { d: "2027-01-10", dep: 290000, kon: 105000 } });
+  assert.deepEqual([j[2027].von, j[2027].bis, j[2027].ende, j[2027].buchungen], ["2026-12-31", "2027-01-10", 395000, 0]);
+  // Buchungen nicht bis zum Startwert zurück geladen: das letzte Ergebnis bleibt, aber nur zum selben Startwert
+  const alt = jahreMitStart(d, { ...basis, start: zwei });
+  j = jahreMitStart(d, { ...basis, start: zwei, jahreAlt: alt, geladenSeit: "2026-12-01", punkt: { d: "2027-01-10", dep: 290000, kon: 105000 } });
+  assert.deepEqual(j[2026], alt[2026]); assert.ok(j[2027]);
+  j = jahreMitStart(d, { ...basis, start: { ...zwei, 2026: { d: "2025-12-30", wert: 430000 } }, jahreAlt: alt, geladenSeit: "2026-12-01", punkt: { d: "2027-01-10", dep: 290000, kon: 105000 } });
+  assert.equal(j[2026], undefined, "geänderter Startwert: das alte Ergebnis gilt nicht mehr");
+  // in der Rechnung: sortiert, jüngstes Jahr zuerst, mit Jahreswert ab 180 Tagen
+  const r = rechne({ ...muster(), messung: [], messungStart: zwei, messungJahre: jahreMitStart(d, { ...basis, start: zwei, punkt: { d: "2027-01-10", dep: 290000, kon: 105000 } }) });
+  assert.deepEqual(r.jahresrenditen.map((x) => x.jahr), [2027, 2026]); assert.equal(r.jahresrenditen[0].proJahr, null); nahe(r.jahresrenditen[1].proJahr, Math.pow(1 + r.jahresrenditen[1].rendite, 365.25 / 366) - 1, "pro Jahr");
+  assert.deepEqual(r.startwerte, zwei); assert.deepEqual(rechne(muster()).jahresrenditen, []);
 });

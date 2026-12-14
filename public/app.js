@@ -5,14 +5,14 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encrypt, decrypt, toB64, fromB64, KENNWORT_LEN } from "./lib/crypto.js";
 import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, entnahmenJahr, eur, fehlbetrag, monatJahr as monatText, tageZwischen } from "./lib/stand.js";
-import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
+import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent, leseTag, leseZahl } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { themenZustand } from "./lib/zustand.js";
-import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage, messpunkt } from "./lib/bankhub.js";
+import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage, messpunkt, jahreMitStart } from "./lib/bankhub.js";
 import { vorgaenger, fuegeEin } from "./lib/messung.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.5.0";
+const VERSION = "2.6.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -31,7 +31,7 @@ const S = {
   stand: null, rev: 0, updatedAt: null,   // Bankdaten vom Surface
   hub: null,                              // Konten aus dem Bank-Hub: { eingerichtet, konten, stand, fehler } (ohne IBANs, nur im Speicher)
   hubTage: null,                          // Tagessummen der Entnahmen aus dem Bank-Hub, zuletzt gerechnet (auf dem Gerät verschlüsselt abgelegt)
-  messung: null, messRev: 0,              // Messpunkte für die erreichte Rendite: { v: 1, punkte: [...] } (Fach „messung“)
+  messung: null, messRev: 0,              // Messung (Fach „messung“): { v: 1, punkte: [...], start: { Jahr: { d, wert } }, jahre: { Jahr: Ergebnis } }
   plan: null, planRev: 0,                 // Einstellungen der App (null: noch keine, dann gilt der Plan im Stand)
   planAlt: false,                         // der Plan ist beim Laden umgerechnet und noch nicht neu gespeichert: "v08" (frühere Fassung) | "bedarf" (feste Ausgaben aus dem Betrag gelöst) | false
   wirk: null,                             // Stand mit angewendeten Einstellungen; damit wird gerechnet und angezeigt
@@ -113,7 +113,7 @@ function hubTageFuer(plan) {
 function mitHub(plan) {
   if (!S.stand || pruefe(S.stand)) return S.stand;
   const st = mitBankhub(S.stand, S.hub?.konten, hubAuswahl(plan)), ht = hubTageFuer(plan);
-  return ht ? { ...st, tage: ht.tage, zaehlung: ht.zaehlung, tageBis: ht.bis, messung: S.messung?.punkte ?? [] } : st;
+  return ht ? { ...st, tage: ht.tage, zaehlung: ht.zaehlung, tageBis: ht.bis, messung: S.messung?.punkte ?? [], messungStart: S.messung?.start ?? {}, messungJahre: S.messung?.jahre ?? {} } : st;
 }
 function setzeWirk() {
   S.wirk = S.stand && !pruefe(S.stand) ? wirksam(mitHub(S.plan), S.plan) : S.stand;
@@ -158,29 +158,64 @@ async function holeMessung() {
   if (r.data) await uebernimmMessung(r, true);
   else if (S.messung) { S.messung = null; S.messRev = 0; LS.del("messung"); setzeWirk(); } // Ablage wurde zurückgesetzt
 }
+/** Schreibt die Messung. Bei einem Konflikt (ein anderes Gerät war schneller) dessen Stand holen und beiKonflikt() versuchen. */
+async function schreibeMessung(neu, beiKonflikt = null) {
+  const keys = S.keys, data = await encrypt(keys.aes, "messung", JSON.stringify(neu));
+  try {
+    const r = await rpc("pf_put", { p_token: keys.token, p_slot: "messung", p_data: data, p_rev: S.messRev });
+    if (S.keys !== keys) return;
+    S.messung = neu; S.messRev = r.rev;
+    LS.set("messung", { rev: r.rev, data });
+    setzeWirk();
+  } catch (err) {
+    if (err.status === 409 && beiKonflikt && S.keys === keys) { await holeMessung(); await beiKonflikt(); } else throw err;
+  }
+}
 /**
- * Hält zum Datenstand einen Messpunkt fest (Depotwerte, Kontostände, Geldflüsse seit dem vorigen Punkt), sobald die
- * Buchungen aus dem Bank-Hub da sind. Je Datenstand vom Surface entsteht ein Punkt; ändert sich nichts, wird nichts geschrieben.
+ * Hält zum Datenstand einen Messpunkt fest (Depotwerte, Kontostände, Geldflüsse seit dem vorigen Punkt) und rechnet die
+ * Gesamtrendite der Jahre mit Startwert, sobald die Buchungen aus dem Bank-Hub da sind. Je Datenstand vom Surface
+ * entsteht ein Punkt; ändert sich nichts, wird nichts geschrieben.
  */
 async function messe(nochmal = true) {
   if (!hubDaten || !S.keys || !S.stand || pruefe(S.stand) || !S.wirk) return;
   if (!messGeholt) await holeMessung(); // erst den Stand der Datenbank kennen, dann schreiben
-  const plan = basisPlan(), auswahl = hubAuswahl(plan);
+  const auswahl = hubAuswahl(basisPlan()), nr = surfaceNr();
   if (!auswahl.length) return;
-  const keys = S.keys, punkte = S.messung?.punkte ?? [];
-  const p = messpunkt(S.wirk, hubDaten, { auswahl, surfaceNr: surfaceNr(), vorher: vorgaenger(punkte, planTag()), seit: hubSeit(), heute: heute() });
-  const neu = fuegeEin(punkte, p);
-  if (JSON.stringify(neu) === JSON.stringify(punkte)) return;
-  const data = await encrypt(keys.aes, "messung", JSON.stringify({ v: 1, punkte: neu }));
+  const alt = S.messung, punkteAlt = alt?.punkte ?? [];
+  const p = messpunkt(S.wirk, hubDaten, { auswahl, surfaceNr: nr, vorher: vorgaenger(punkteAlt, planTag()), seit: hubGeladenSeit, heute: heute() });
+  const start = alt?.start ?? {};
+  const neu = { v: 1, punkte: fuegeEin(punkteAlt, p) };
+  if (Object.keys(start).length) {
+    neu.start = start;
+    neu.jahre = jahreMitStart(hubDaten, { start, jahreAlt: alt?.jahre ?? {}, punkt: p, auswahl, surfaceNr: nr, geladenSeit: hubGeladenSeit, konten: S.wirk.konten, heute: heute() });
+  }
+  if (JSON.stringify(neu) === JSON.stringify(alt)) return;
+  await schreibeMessung(neu, nochmal ? () => messe(false) : null);
+}
+/**
+ * Startwert eines Jahres übernehmen (Wert von Depots und Konten zum Jahresbeginn) oder, mit leerem Wert, entfernen.
+ * Er steht nur in der verschlüsselten Messung. Das Jahr und das Vorjahr (das an diesem Wert endet) werden neu gerechnet.
+ */
+async function setzeStartwert(form) {
+  const jahr = Number(form.dataset.jahr), meldung = $("[data-meldung]", form), knopf = $("button[type=submit]", form);
+  const tag = leseTag($('[name="tag"]', form).value), wertText = $('[name="wert"]', form).value.trim(), wert = leseZahl(wertText);
+  const fehler = wertText === "" ? null : !tag ? `Bitte den Stichtag als Tag angeben, etwa 31.12.${jahr - 1}.` : tag < `${jahr - 1}-12-01` || tag > `${jahr}-01-31` ? `Der Stichtag muss um den Jahreswechsel ${jahr - 1}/${jahr} liegen.`
+    : wert === null || !(wert > 0) ? "Bitte den Wert in Euro angeben, etwa 250.000." : null;
+  if (fehler) { meldung.textContent = fehler; return; }
+  knopf.disabled = true; meldung.textContent = "";
   try {
-    const r = await rpc("pf_put", { p_token: keys.token, p_slot: "messung", p_data: data, p_rev: S.messRev });
-    if (S.keys !== keys) return;
-    S.messung = { v: 1, punkte: neu }; S.messRev = r.rev;
-    LS.set("messung", { rev: r.rev, data });
-    setzeWirk();
-  } catch (err) {
-    // ein anderes Gerät war schneller: dessen Stand holen und einmal neu versuchen; sonst bleibt es beim nächsten Laden
-    if (err.status === 409 && nochmal && S.keys === keys) { try { await holeMessung(); await messe(false); } catch { /* beim nächsten Laden */ } }
+    if (!messGeholt) await holeMessung();
+    const alt = S.messung ?? { v: 1, punkte: [] }, start = { ...(alt.start ?? {}) }, jahre = { ...(alt.jahre ?? {}) };
+    if (wertText === "") delete start[jahr]; else start[jahr] = { d: tag, wert: Math.round(wert * 100) / 100 };
+    delete jahre[jahr]; delete jahre[jahr - 1];
+    await schreibeMessung({ v: 1, punkte: alt.punkte, ...(Object.keys(start).length ? { start, jahre } : {}) });
+    // reichen die geladenen Buchungen nicht bis zum Startwert zurück, den Bank-Hub neu laden; sonst gleich rechnen
+    if (hubDaten && hubSeit() < hubGeladenSeit) { hubDaten = null; await ladeHub(); } else await messe();
+    render();
+    toast(wertText === "" ? "Startwert entfernt." : "Startwert übernommen.");
+  } catch {
+    knopf.disabled = false;
+    meldung.textContent = "Das hat nicht geklappt. Bitte noch einmal versuchen.";
   }
 }
 
@@ -251,17 +286,26 @@ function hubFehler(err) {
   if (err?.name === "OperationError") return "Die Daten des Bank-Hubs lassen sich mit diesem Kennwort nicht lesen.";
   return "Der Bank-Hub ist gerade nicht erreichbar.";
 }
-/** Ab diesem Tag werden die Buchungen aus dem Bank-Hub geladen: Dezember des Vorjahres. */
-const hubSeit = () => `${Number(heute().slice(0, 4)) - 1}-12-01`;
+/**
+ * Ab diesem Tag werden die Buchungen aus dem Bank-Hub geladen: Dezember des Vorjahres; früher, wenn ein Startwert des
+ * laufenden oder des vorigen Jahres weiter zurückliegt und dessen Jahr noch nicht abgeschlossen ist.
+ */
+function hubSeit() {
+  const jahr = Number(heute().slice(0, 4));
+  let seit = `${jahr - 1}-12-01`;
+  for (const [j, s] of Object.entries(S.messung?.start ?? {})) if (Number(j) >= jahr - 1 && !S.messung?.jahre?.[j]?.fest && s.d < seit) seit = s.d;
+  return seit;
+}
+let hubGeladenSeit = null; // ab diesem Tag sind die Buchungen in hubDaten geladen
 /** Konten, Kontostände und die Buchungen des laufenden Jahres holen (ab Dezember davor: reichen sie so weit, zählt das Jahr ab 1. Januar). */
 function ladeHub() {
   if (!S.keys) return Promise.resolve();
   hubLaeuft ??= (async () => {
     const keys = S.keys;
     try {
-      const d = await hubLaden(hubSeit());
+      const seit = hubSeit(), d = await hubLaden(seit);
       if (S.keys !== keys) return;
-      hubDaten = d.eingerichtet ? d : null;
+      hubDaten = d.eingerichtet ? d : null; hubGeladenSeit = seit;
       S.hub = { eingerichtet: d.eingerichtet, konten: hubKonten(d), stand: d.stand, fehler: null };
       setzeWirk();
       try { await messe(); } catch { /* ohne neuen Messpunkt geht es auch */ }
@@ -306,7 +350,7 @@ function zeigePruefung() {
 
 function abmelden(text = null) {
   LS.del("key"); LS.del("stand"); LS.del("plan"); LS.del("hubtage"); LS.del("messung");
-  pruefung = null; hubDaten = null; hubAbgelegt = null; messGeholt = false;
+  pruefung = null; hubDaten = null; hubAbgelegt = null; messGeholt = false; hubGeladenSeit = null;
   Object.assign(S, { hub: null, hubTage: null, messung: null, messRev: 0, keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
   if (S.tab === "einstellungen") S.tab = S.vorher;
   schliesseBlatt();
@@ -623,6 +667,7 @@ document.addEventListener("submit", (e) => {
   e.preventDefault();
   if (form.dataset.form === "entsperren") entsperren(form);
   else if (form.dataset.form === "einstellungen") speichern();
+  else if (form.dataset.form === "startwert") setzeStartwert(form);
 });
 function beiEingabe(e) {
   if (e.target.matches?.("[data-alter-regler]")) { S.planZeile = Number(e.target.value) || 0; zeigeAblesung($("#app"), S.wirk, S.planZeile, S.kaufkraft); return; }
