@@ -319,7 +319,7 @@ export function formAusPlan(plan) {
     korrektur: { ab: zeigeTag(plan.korrektur?.ab), bis: zeigeTag(plan.korrektur?.bis), betrag: zeigeBetrag(plan.korrektur?.betrag) },
     klassen: { ...(plan.klassen ?? {}) }, namen: { ...(plan.namen ?? {}) }, startNeu: "",
     bankhub: { eigen: Array.isArray(plan.bankhub?.konten) ? "ja" : "", konten: Object.fromEntries((plan.bankhub?.konten ?? []).map((id) => [id, "ja"])),
-      von: plan.bankhub?.von ?? "", an: plan.bankhub?.an ?? "" },
+      von: plan.bankhub?.von ?? "", an: plan.bankhub?.an ?? "", aus: Object.fromEntries((plan.bankhub?.aus ?? []).map((id) => [id, "ja"])) },
   };
 }
 
@@ -587,7 +587,8 @@ export function planAusForm(f, heute, alt = null) {
   const bh = f.bankhub ?? {};
   const bhKonten = bh.eigen === "ja" ? Object.entries(bh.konten ?? {}).filter(([, v]) => v === "ja").map(([k]) => k).sort()
     : Array.isArray(alt?.bankhub?.konten) ? alt.bankhub.konten : null;
-  const bankhub = bhKonten || bh.von || bh.an ? { konten: bhKonten, von: bh.von || null, an: bh.an || null } : null;
+  const bhAus = Object.entries(bh.aus ?? {}).filter(([, v]) => v === "ja").map(([k]) => k).sort(); // Buchungen, die keine Entnahme sind
+  const bankhub = bhKonten || bh.von || bh.an || bhAus.length ? { konten: bhKonten, von: bh.von || null, an: bh.an || null, ...(bhAus.length ? { aus: bhAus } : {}) } : null;
 
   const plan = {
     v: 2, ordnung: ORDNUNG, beginn: f.startNeu === "ja" ? jetzt : alt?.beginn ?? jetzt, personen, ende, reihenfolge: f.reihenfolge === "anteilig" ? "anteilig" : "konten_zuerst",

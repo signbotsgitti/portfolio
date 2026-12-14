@@ -10,7 +10,7 @@ import { themenZustand } from "./lib/zustand.js";
 import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege } from "./lib/bankhub.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.3.2";
+const VERSION = "2.3.3";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -219,7 +219,7 @@ function zeigePruefung() {
   const zu = zuordnen(S.hub?.konten, S.stand?.konten), zugeordnet = new Set([...zu.values()].map((m) => m.konto).filter(Boolean));
   const surfaceNr = (S.stand?.konten ?? []).filter((k) => !zugeordnet.has(k) && k.nr).map((k) => k.nr);
   ziel.innerHTML = htmlPruefung(entnahmeWege(pruefung.daten, { auswahl: hubAuswahl(plan), von: plan?.bankhub?.von, an: plan?.bankhub?.an,
-    jahr: pruefung.jahr, heute: heute(), tage: S.stand?.tage ?? [], surfaceNr }));
+    jahr: pruefung.jahr, heute: heute(), tage: S.stand?.tage ?? [], surfaceNr, ausgenommen: plan?.bankhub?.aus ?? [] }));
 }
 
 function abmelden(text = null) {
@@ -654,6 +654,18 @@ document.addEventListener("click", async (e) => {
   else if (akt === "blatt-zu") schliesseBlatt();
   else if (akt === "abmelden") frageAbmelden();
   else if (akt === "abmelden-ja") abmelden();
+  else if (akt === "keine-entnahme" || akt === "doch-entnahme") {
+    // Buchung als „keine Entnahme“ markieren oder zurücknehmen: verdecktes Feld im Formular, gespeichert wird wie sonst
+    const ablage = $("[data-ausnahmen]"), pfad = `bankhub|aus|${el.dataset.id}`;
+    if (!ablage) return;
+    const da = [...ablage.querySelectorAll("input")].find((x) => x.dataset.f === pfad);
+    if (akt === "keine-entnahme" && !da) { const x = document.createElement("input"); x.type = "hidden"; x.dataset.f = pfad; x.value = "ja"; ablage.append(x); }
+    if (akt === "doch-entnahme") da?.remove();
+    S.form = leseForm($("#app"));
+    aktualisiereAktion();
+    zeigePruefung();
+    toast(akt === "keine-entnahme" ? "Als keine Entnahme markiert. Zum Übernehmen speichern." : "Zählt wieder als Entnahme. Zum Übernehmen speichern.");
+  }
   else if (akt === "entnahmen-pruefen") {
     setBeschaeftigt(true);
     try { await pruefeEntnahmen(); } finally { setBeschaeftigt(false); }

@@ -74,7 +74,7 @@ test("Weg der Entnahmen: Hauptweg, andere Wege, nicht gezählte Buchungen, Vergl
   const d = hubDaten(), st = stand(), auswahl = [ID.a, ID.b, ID.c];
   let e = entnahmeWege(d, { auswahl, jahr: 2026, heute: HEUTE, tage: st.tage, surfaceNr: ["…0055"] });
   assert.equal(e.monate.length, 12);
-  assert.deepEqual(e.zaehlung, { buchungen: 15, umbuchungen: 1, anSurface: 1, wertpapiere: 2, ohneIban: 1 }, "Orderabrechnung zählt als Wertpapiergeschäft");
+  assert.deepEqual(e.zaehlung, { buchungen: 15, umbuchungen: 1, anSurface: 1, wertpapiere: 2, ohneIban: 1, markiert: 0 }, "Orderabrechnung zählt als Wertpapiergeschäft");
   assert.deepEqual(e.summe.abfluss, 48589.9); assert.deepEqual([e.summe.weg, e.summe.andere], [36000, 12589.9]);
   assert.deepEqual([e.hauptweg.vonText, e.hauptweg.anText, e.hauptweg.vorgeschlagen], ["Beispielbank …0001", "Sparkasse Muster …0042", true]);
   assert.deepEqual(e.wege.map((w) => [w.vonText, w.anText, w.summe, w.anzahl]), [
@@ -107,6 +107,13 @@ test("Weg der Entnahmen: Hauptweg, andere Wege, nicht gezählte Buchungen, Vergl
   e = entnahmeWege(d, { auswahl: [ID.b], jahr: 2026, heute: HEUTE });
   assert.deepEqual([e.hauptweg, e.summe.abfluss, e.summe.andere], [null, 12000, 12000]);
   ohneIban(entnahmeWege(d, { auswahl, jahr: 2026, heute: HEUTE, tage: st.tage }), "entnahmeWege");
+  // als „keine Entnahme“ markiert: zählt nicht, steht getrennt; Kennungen stehen an den Einzelbuchungen
+  const auto = d.umsaetze.find((u) => u.verwendungszweck === "Rechnung 4711").id, haus = d.umsaetze.find((u) => u.buchungstag === "2026-03-03").id;
+  e = entnahmeWege(d, { auswahl, jahr: 2026, heute: HEUTE, surfaceNr: ["…0055"], ausgenommen: [auto, haus, "gibt-es-nicht"] });
+  assert.deepEqual([e.zaehlung.markiert, e.summe.markiert, e.summe.abfluss, e.summe.weg, e.summe.andere], [2, 15000, 48589.9 - 15000, 33000, 589.9]);
+  assert.deepEqual(e.markiert.map((m) => [m.id, m.betrag, m.anText]), [[auto, 12000, "Autohaus Muster"], [haus, 3000, "Sparkasse Muster …0042"]]);
+  assert.ok(e.andere.every((a) => a.id && a.id !== auto), "Einzelbuchungen tragen ihre Kennung");
+  assert.deepEqual([e.monate[2].weg, e.monate[7].andere], [0, 0], "März und August ohne die markierten Buchungen");
 });
 
 test("Plan: Wahl der Hub-Konten und Weg der Entnahmen hin und zurück", async () => {
@@ -122,9 +129,13 @@ test("Plan: Wahl der Hub-Konten und Weg der Entnahmen hin und zurück", async ()
   // alles abgewählt bleibt eine Wahl (leere Liste)
   r = hin(plan, (f) => ({ ...f, bankhub: { eigen: "ja", konten: { [ID.a]: "nein" }, von: "", an: "" } }));
   assert.deepEqual(r.plan.bankhub, { konten: [], von: null, an: null });
+  // Buchungen, die keine Entnahme sind: sortiert gespeichert, „nein“ fällt weg, allein reicht für den Eintrag
+  r = hin(plan, (f) => ({ ...f, bankhub: { eigen: "", konten: {}, von: "", an: "", aus: { "u-2": "ja", "u-1": "ja", "u-3": "nein" } } }));
+  assert.deepEqual(r.plan.bankhub, { konten: null, von: null, an: null, aus: ["u-1", "u-2"] });
+  assert.deepEqual(formAusPlan(r.plan).bankhub.aus, { "u-1": "ja", "u-2": "ja" }); assert.ok(gleich(hin(r.plan).plan, r.plan));
   // ohne geladenen Hub stehen nur die gespeicherten Kennungen im Formular: bleiben erhalten
   const mitWahl = { ...plan, bankhub: { konten: [ID.c], von: null, an: null } };
-  assert.deepEqual(formAusPlan(mitWahl).bankhub, { eigen: "ja", konten: { [ID.c]: "ja" }, von: "", an: "" });
+  assert.deepEqual(formAusPlan(mitWahl).bankhub, { eigen: "ja", konten: { [ID.c]: "ja" }, von: "", an: "", aus: {} });
   assert.deepEqual(hin(mitWahl, (f) => ({ ...f, bankhub: undefined })).plan.bankhub, { konten: [ID.c], von: null, an: null });
   // Ersatzmodul für den Testserver liefert dieselben Daten, Umsätze ab seit
   const d = await bankhubLaden({ token: "t", aes: {}, seit: "2026-12-01" });

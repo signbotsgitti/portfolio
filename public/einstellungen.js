@@ -160,14 +160,17 @@ function htmlEinnahme(pfad, e, i, f, art, mieteWahl = null) {
 export function htmlPruefung(e) {
   // „Bank …1234“ nicht umbrechen: festes Leerzeichen davor, Wortverbinder nach den Auslassungspunkten
   const fest = (t) => esc(String(t ?? "")).replace(/ …(\d{4})\b/g, "\u00a0…\u2060$1");
-  if (!e.zaehlung.buchungen) return `<p class="ergebnis">${e.jahr}: keine Entnahmen aus den gewählten Konten.</p>`;
+  if (!e.zaehlung.buchungen && !e.markiert.length) return `<p class="ergebnis">${e.jahr}: keine Entnahmen aus den gewählten Konten.</p>`;
   const h = e.hauptweg, weg = h ? `von ${h.vonText} an ${h.anText}` : "";
-  const satz = !h ? `Alle ${eur(e.summe.abfluss)} Entnahmen ${e.jahr} gingen an fremde Empfänger, keine an ein eigenes Konto.`
+  const satz = !e.zaehlung.buchungen ? `${e.jahr}: keine Entnahmen aus den gewählten Konten, außer denen, die du als keine Entnahme markiert hast.` : !h ? `Alle ${eur(e.summe.abfluss)} Entnahmen ${e.jahr} gingen an fremde Empfänger, keine an ein eigenes Konto.`
     : e.summe.andere === 0 ? `Alle Entnahmen ${e.jahr}, zusammen ${eur(e.summe.abfluss)}, gingen ${weg}.`
     : `Von ${eur(e.summe.abfluss)} Entnahmen ${e.jahr} gingen ${eur(e.summe.weg)} ${weg}. ${eur(e.summe.andere)} in ${e.andere.length} ${e.andere.length === 1 ? "Buchung nahm" : "Buchungen nahmen"} einen anderen Weg.`;
   const monate = e.monate.map((m) => `<tr><td>${monatKurz(m.monat)}</td><td class="r">${zahl(m.bisher)}</td><td class="r">${zahl(m.abfluss)}</td><td class="r">${m.andere ? zahl(m.andere) : "–"}</td></tr>`).join("");
   const wege = e.wege.map((w) => `<tr><td>${fest(w.vonText)} an ${fest(w.anText)}<span class="unter">${w.anzahl} ${w.anzahl === 1 ? "Buchung" : "Buchungen"}</span></td><td class="r">${zahl(w.summe)}</td></tr>`).join("");
-  const MAX = 60, andere = e.andere.slice(0, MAX).map((a) => `<tr><td>${tagText(a.tag)}<span class="unter">${fest(a.vonText)} an ${fest(a.anText)}</span></td><td class="r">${zahl(a.betrag)}</td></tr>`).join("");
+  // je Buchung: als „keine Entnahme“ markieren oder die Markierung zurücknehmen (gilt nach dem Speichern)
+  const knopf = (akt, text, a) => `<button class="textknopf" type="button" data-akt="${akt}" data-id="${esc(a.id)}" aria-label="${esc(`${text}: ${tagText(a.tag)}, ${zahl(a.betrag)} €`)}">${text}</button>`;
+  const MAX = 60, andere = e.andere.slice(0, MAX).map((a) => `<tr><td>${tagText(a.tag)}<span class="unter">${fest(a.vonText)} an ${fest(a.anText)}</span>${knopf("keine-entnahme", "Keine Entnahme", a)}</td><td class="r">${zahl(a.betrag)}</td></tr>`).join("");
+  const markiert = e.markiert.map((a) => `<tr><td>${tagText(a.tag)}<span class="unter">${fest(a.vonText)} an ${fest(a.anText)}</span>${knopf("doch-entnahme", "Zählt doch", a)}</td><td class="r">${zahl(a.betrag)}</td></tr>`).join("");
   const nicht = [e.zaehlung.umbuchungen ? `${e.zaehlung.umbuchungen} ${e.zaehlung.umbuchungen === 1 ? "Überweisung" : "Überweisungen"} zwischen den gewählten Konten` : "",
     e.zaehlung.anSurface ? `${e.zaehlung.anSurface} ${e.zaehlung.anSurface === 1 ? "Überweisung" : "Überweisungen"} an Konten vom Surface` : "",
     e.zaehlung.wertpapiere ? `${e.zaehlung.wertpapiere} ${e.zaehlung.wertpapiere === 1 ? "Wertpapiergeschäft" : "Wertpapiergeschäfte"}` : ""].filter(Boolean)
@@ -180,6 +183,8 @@ export function htmlPruefung(e) {
     <h3>Wege in €</h3>
     <table class="tab eng"><tbody>${wege}</tbody></table>
     ${andere ? `<h3>Anderer Weg, einzeln in €, größte zuerst</h3><table class="tab eng"><tbody>${andere}</tbody></table>${e.andere.length > MAX ? `<p class="klein">Und ${e.andere.length - MAX} weitere.</p>` : ""}` : ""}
+    ${markiert ? `<h3>Keine Entnahme, von dir markiert, in €</h3><table class="tab eng"><tbody>${markiert}</tbody></table>
+      <p class="klein">Zusammen ${eur(e.summe.markiert)}, nicht gezählt. Die Markierung gilt nach dem Speichern für diese Prüfung und später für die Zählung aus dem Bank-Hub; was das Surface zählt, bleibt, wie es ist.</p>` : ""}
     ${nicht || e.zaehlung.ohneIban ? `<p class="klein">${[nicht ? `Nicht gezählt: ${nicht}.` : "", e.zaehlung.ohneIban ? `Bei ${e.zaehlung.ohneIban} ${e.zaehlung.ohneIban === 1 ? "Abfluss fehlt" : "Abflüssen fehlt"} die IBAN der Gegenseite (bei manchen Banken häufig); sie stehen als fremde Empfänger.` : ""].filter(Boolean).join(" ")}</p>` : ""}`;
 }
 
@@ -391,11 +396,13 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
   const hub = info.hub ?? {}, bh = f.bankhub ?? {}, hubListe = hub.konten ?? [];
   const merke = (felder) => felder.map(([pfad, wert]) => verdeckt(pfad, wert)).join(""); // ohne geladenen Hub bleibt die gespeicherte Wahl erhalten
   const hubGemerkt = merke([[`bankhub${T}eigen`, bh.eigen ?? ""], ...Object.entries(bh.konten ?? {}).map(([id, v]) => [`bankhub${T}konten${T}${id}`, v])]);
+  // Buchungen, die keine Entnahme sind (Kennungen des Bank-Hubs); die Prüfung fügt hier hinzu oder nimmt weg
+  const ausnahmen = `<div data-ausnahmen>${merke(Object.entries(bh.aus ?? {}).filter(([, v]) => v === "ja").map(([id, v]) => [`bankhub${T}aus${T}${id}`, v]))}</div>`;
   let hubTeil, pruefTeil;
   if (!hubListe.length) {
     const text = hub.fehler ?? (hub.eingerichtet === false ? "Der Bank-Hub ist noch nicht eingerichtet." : "Die Konten aus dem Bank-Hub werden geladen …");
     hubTeil = abschnitt("Bank-Hub", `<p class="klein">${esc(text)}</p>${hubGemerkt}`);
-    pruefTeil = merke([[`bankhub${T}von`, bh.von ?? ""], [`bankhub${T}an`, bh.an ?? ""]]);
+    pruefTeil = merke([[`bankhub${T}von`, bh.von ?? ""], [`bankhub${T}an`, bh.an ?? ""]]) + ausnahmen;
   } else {
     const vor = new Set(hub.vorschlag ?? []), zu = hub.zuordnung ?? new Map();
     const wert = (id) => (bh.eigen === "ja" ? bh.konten?.[id] ?? "nein" : vor.has(id) ? "ja" : "nein");
@@ -415,7 +422,7 @@ export function htmlEinstellungen(stand, f, info, thema = "haushalt", offen = nu
       ${kasten(`${zeile(zelle(4, "Entnahmen kommen von", wahl(`bankhub${T}von`, bh.von ?? "", kontoWahl, "Konto, von dem die Entnahmen kommen")))}
         ${zeile(zelle(4, "und gehen an", wahl(`bankhub${T}an`, bh.an ?? "", kontoWahl, "Konto, auf das die Entnahmen gehen")))}
         <button class="knopf zweit schmal" type="button" data-akt="entnahmen-pruefen">Umsätze ${jahrHeute} prüfen</button>`)}
-      <div data-pruefung aria-live="polite"></div>`);
+      ${ausnahmen}<div data-pruefung aria-live="polite"></div>`);
   }
   // Eigene Namen: alle Konten vom Surface und alle neuen aus dem Bank-Hub, gewählt oder nicht (damit kein Name verloren geht)
   const bekannteNr = new Set((stand.konten ?? []).map((k) => k.nr));

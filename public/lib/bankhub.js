@@ -99,11 +99,12 @@ export function mitBankhub(stand, hub, auswahl) {
  * zwischen ihnen (erkannt an der IBAN der Gegenseite) und ohne Wertpapiergeschäfte – also das, was das Vermögen verlässt.
  * Der Hauptweg ist von -> an (Kennungen); ohne Angabe der Weg zu einem eigenen Konto mit der größten Summe (vorgeschlagen).
  * tage: Tagessummen aus dem Datenstand vom Surface (bisher gezählt), zum Vergleich je Monat.
+ * ausgenommen: Kennungen von Buchungen, die als „keine Entnahme“ markiert sind; sie zählen nicht und stehen in markiert.
  * surfaceNr: letzte vier Ziffern der Konten, die nur vom Surface kommen (etwa einer Bank ohne Freigabe im Hub). Sie
  * gehören zum Vermögen; eine Überweisung dorthin bleibt im Vermögen und zählt nicht (erkannt an den letzten vier Ziffern).
  * Ergebnis ohne IBANs; Namen der Empfänger nur bei Abflüssen an fremde Konten (zum Ansehen auf dem Gerät).
  */
-export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr, heute, tage = [], surfaceNr = [] } = {}) {
+export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr, heute, tage = [], surfaceNr = [], ausgenommen = [] } = {}) {
   const alle = daten?.konten ?? [], gewaehlt = new Set(auswahl);
   const nachId = new Map(alle.map((k) => [k.konto_id, k]));
   const nachIban = new Map(alle.filter((k) => k.iban).map((k) => [ibanNorm(k.iban), k]));
@@ -113,8 +114,8 @@ export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr,
   const monate = Array.from({ length: bisMonat }, (_, i) => ({ monat: `${j}-${String(i + 1).padStart(2, "0")}`, bisher: 0, abfluss: 0, weg: 0, andere: 0 }));
   for (const t of tage ?? []) if (String(t.d).startsWith(j) && t.d <= heute && monate[Number(t.d.slice(5, 7)) - 1]) monate[Number(t.d.slice(5, 7)) - 1].bisher += t.raus ?? 0;
 
-  const zaehlung = { buchungen: 0, umbuchungen: 0, anSurface: 0, wertpapiere: 0, ohneIban: 0 };
-  const surface = new Set(surfaceNr);
+  const zaehlung = { buchungen: 0, umbuchungen: 0, anSurface: 0, wertpapiere: 0, ohneIban: 0, markiert: 0 };
+  const surface = new Set(surfaceNr), aus = new Set(ausgenommen), markiert = [];
   const buchungen = [];
   for (const u of daten?.umsaetze ?? []) {
     if (!gewaehlt.has(u.konto_id) || u.richtung !== "ausgang" || !String(u.buchungstag ?? "").startsWith(j) || u.buchungstag > heute) continue;
@@ -124,10 +125,11 @@ export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr,
     if (WERTPAPIER.test(`${u.gegenpartei?.name ?? ""} ${u.verwendungszweck ?? ""} ${u.buchungsart ?? ""}`)) { zaehlung.wertpapiere++; continue; }
     const betrag = Math.abs(Number(u.betrag));
     if (!Number.isFinite(betrag)) continue;
+    const ziel = gi ? nachIban.get(gi) ?? null : null, anText = ziel ? text(ziel) : u.gegenpartei?.name || "Empfänger ohne Angabe";
+    if (aus.has(u.id)) { zaehlung.markiert++; markiert.push({ id: u.id, tag: u.buchungstag, betrag: cent(betrag), vonText: text(nachId.get(u.konto_id)), anText }); continue; }
     if (!gi) zaehlung.ohneIban++;
     zaehlung.buchungen++;
-    const ziel = gi ? nachIban.get(gi) ?? null : null;
-    buchungen.push({ tag: u.buchungstag, betrag, von: u.konto_id, an: ziel?.konto_id ?? null, anText: ziel ? text(ziel) : u.gegenpartei?.name || "Empfänger ohne Angabe" });
+    buchungen.push({ id: u.id, tag: u.buchungstag, betrag, von: u.konto_id, an: ziel?.konto_id ?? null, anText });
   }
 
   // Wege: an eigene Konten einzeln, an fremde Empfänger je Absender zusammen
@@ -147,10 +149,12 @@ export function entnahmeWege(daten, { auswahl = [], von = null, an = null, jahr,
     const m = monate[Number(b.tag.slice(5, 7)) - 1];
     const aufWeg = !!haupt && b.von === haupt.von && b.an === haupt.an;
     m.abfluss += b.betrag;
-    if (aufWeg) m.weg += b.betrag; else { m.andere += b.betrag; andere.push({ tag: b.tag, betrag: cent(b.betrag), vonText: text(nachId.get(b.von)), anText: b.anText }); }
+    if (aufWeg) m.weg += b.betrag; else { m.andere += b.betrag; andere.push({ id: b.id, tag: b.tag, betrag: cent(b.betrag), vonText: text(nachId.get(b.von)), anText: b.anText }); }
   }
   for (const m of monate) for (const k of ["bisher", "abfluss", "weg", "andere"]) m[k] = cent(m[k]);
   const summe = Object.fromEntries(["bisher", "abfluss", "weg", "andere"].map((k) => [k, cent(monate.reduce((s, m) => s + m[k], 0))]));
-  andere.sort((a, b) => b.betrag - a.betrag || (a.tag < b.tag ? 1 : a.tag > b.tag ? -1 : 0)); // größte zuerst
-  return { jahr: Number(j), monate, wege: liste, hauptweg: haupt, andere, summe, zaehlung };
+  const groessteZuerst = (a, b) => b.betrag - a.betrag || (a.tag < b.tag ? 1 : a.tag > b.tag ? -1 : 0);
+  andere.sort(groessteZuerst); markiert.sort(groessteZuerst);
+  summe.markiert = cent(markiert.reduce((s, m) => s + m.betrag, 0));
+  return { jahr: Number(j), monate, wege: liste, hauptweg: haupt, andere, markiert, summe, zaehlung };
 }
