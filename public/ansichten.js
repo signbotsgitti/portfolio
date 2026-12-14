@@ -123,9 +123,18 @@ export function fuelleErfolg(root, stand, z) {
 
 // ---------------------------------------------------------------- Entnahmen im Jahr (Überblick und Entnahmen)
 /** Was die Kennzahl im Monat sagt: Schnitt seit Beginn der Zählung, Bedarf, Korrektur. */
-function grundText(e) {
-  let t = e.ist !== null && e.seit ? `Im Schnitt seit ${datum(e.seit)} ${eur(e.ist)} im Monat, geplant ${eur(e.plan)}${e.rechnung === "netto" ? ", Zuflüsse von außen abgezogen" : ""}. ` : "";
-  t += `Ausgaben ${eur(e.bedarf)} im Monat, davon ${eur(e.einnahmen)} aus Einnahmen.`;
+// Satz unter der Jahreskarte. Der Plan im Schnitt und je Monat kommt aus derselben Rechnung wie der Jahresplan (j);
+// Ausgaben und Einnahmen gelten ab dem Monat der ersten Stufe (der nächste Monat).
+const monateText = (von, bis) => (von === bis ? MONATSNAME[von - 1] : `${MONATSNAME[von - 1]} bis ${MONATSNAME[bis - 1]}`);
+function grundText(e, j = null) {
+  let t = e.ist !== null && e.seit ? `Im Schnitt seit ${datum(e.seit)} ${eur(e.ist)} im Monat entnommen, geplant ${eur(j ? j.planSchnitt : e.plan)}${e.rechnung === "netto" ? ", Zuflüsse von außen abgezogen" : ""}. ` : "";
+  const ab = e.planAb ? `Ab ${MONATSNAME[Number(e.planAb.slice(5, 7)) - 1]} ${e.planAb.slice(0, 4)}` : "Im Monat", aufteilung = `Ausgaben ${eur(e.bedarf)}, davon ${eur(e.einnahmen)} aus Einnahmen`;
+  const abschnitte = j?.planAbschnitte ?? [];
+  if (abschnitte.length === 1 && Math.abs(abschnitte[0].betrag - e.plan) < 0.5) t += `Plan ${eur(e.plan)} im Monat: ${aufteilung}.`;
+  else {
+    if (abschnitte.length) t += `Plan ${j.jahr} im Monat: ${abschnitte.map((a) => `${monateText(a.von, a.bis)} ${eur(a.betrag)}`).join(", ")}. `;
+    t += `${ab} ${eur(e.plan)}: ${aufteilung}.`;
+  }
   if (e.korrekturBis) t += ` Bis ${datum(e.korrekturBis)} gilt der von Hand vorgegebene Wert.`;
   return t;
 }
@@ -150,7 +159,7 @@ function htmlJahr(stand, heute, { titel, mitMonaten }) {
     ${monate}
     <div class="trio"><div><p class="was">Jahresplan</p><p class="wie">${eur(j.jahresplan)}</p></div><div><p class="was">Entnommen</p><p class="wie">${eur(j.ist)}</p></div>
       <div><p class="was">${j.frei >= 0 ? "Noch frei" : "Darüber"}</p><p class="wie${j.frei < 0 ? " minus" : ""}">${eur(Math.abs(j.frei))}</p></div></div>
-    ${mitMonaten ? `<p class="klein">${grundText(e)}</p>` : ""}</section>`;
+    ${mitMonaten ? `<p class="klein">${grundText(e, j)}</p>` : ""}</section>`;
 }
 
 /** Alle gezählten Monate seit Beginn der Zählung als aufklappbare Tabelle (unter den Säulen der Jahreskarte). */

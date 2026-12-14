@@ -98,6 +98,9 @@ test("Entnahmen im Jahr: der Plan ändert sich im laufenden Jahr", () => {
   nahe(j.soll, 12 / 365 * (3870 * 177 + 3270 * 160), "177 Tage bis Ende Juni, 160 Tage seit Juli");
   nahe(j.jahresplan, 12 / 365 * (3870 * 177 + 3270 * 184), "dazu der Rest des Dezembers");
   nahe(j.planKurve[j.heuteTag], j.soll, "Plankurve bis heute"); nahe(j.planKurve[j.tageJahr - 1], j.jahresplan, "Plankurve im Jahr"); assert.equal(j.planKurve[3], 0, "vor Beginn der Zählung kein Plan");
+  // Plan im Schnitt passt zum Soll; Abschnitte gleichen Plans für den Satz unter der Karte
+  nahe(j.planSchnitt, (3870 * 177 + 3270 * 160) / 337, "Schnitt seit Beginn der Zählung (gewichtet nach Tagen)");
+  assert.deepEqual(j.planAbschnitte, [{ von: 1, bis: 6, betrag: 3870 }, { von: 7, bis: 12, betrag: 3270 }]);
   assert.equal(j.status, j.ist <= j.soll ? "im_plan" : j.ist <= j.soll * 1.15 ? "leicht_ueber" : "ueber");
   // Rente ab Januar: der Plan 2026 bleibt 3870, obwohl die erste Stufe (Januar 2027) schon 3370 zeigt
   st = muster({ einnahmen: [...p.einnahmen, { name: "Rente neu", ab: "2027-01", bis: null, betrag: 500, steigerung: 1, objekt: null, person: 0 }] }); j = entnahmenJahr(st);
@@ -124,6 +127,10 @@ test("Entnahmen im Jahr: der Plan ändert sich im laufenden Jahr", () => {
   // gleicher Plan das ganze Jahr: genau wie bisher (Monatsplan gleichmäßig über das Jahr)
   j = entnahmenJahr(muster()); const r0 = ergebnis(muster());
   assert.ok(j.planMonate.every((x) => x === r0.planPortfolioMonat)); nahe(j.soll, r0.planPortfolioMonat * 12 / 365 * (j.heuteTag - j.startTag + 1), "unverändert");
+  nahe(j.planSchnitt, r0.planPortfolioMonat, "Schnitt = Monatsplan"); assert.deepEqual(j.planAbschnitte, [{ von: 1, bis: 12, betrag: r0.planPortfolioMonat }]);
+  // Zählung erst ab März: Abschnitte beginnen im März
+  j = entnahmenJahr(mit({ korrektur: { ab: "2026-03-01", bis: "2026-12-31", betrag: 30600 } }, [{ d: "2026-11-01", raus: 50, rein: 0 }]));
+  assert.deepEqual(j.planAbschnitte, [{ von: 3, bis: 12, betrag: r0.planPortfolioMonat }]);
 });
 
 test("Prüfung des Datenstands", () => {
@@ -135,7 +142,8 @@ test("Überblick: Vermögen, Darlehen und Entnahmen im Monat", () => {
   assert.equal(ergebnis(st), r, "gemerkt je Datenstand");
   assert.deepEqual(Object.keys(u), ["gesamt", "schulden", "netto", "entnahmen", "tageAlt"], "nur, was die Oberfläche liest");
   assert.equal(Math.round(u.gesamt), Math.round(r.depots + r.konten + 899000)); assert.equal(u.schulden, 204000); assert.equal(u.netto, u.gesamt - 204000); assert.equal(u.tageAlt, 1);
-  assert.deepEqual(Object.keys(u.entnahmen), ["ist", "plan", "seit", "rechnung", "bedarf", "einnahmen", "korrekturBis"], "ohne das alte Monatsurteil");
+  assert.deepEqual(Object.keys(u.entnahmen), ["ist", "plan", "seit", "rechnung", "bedarf", "einnahmen", "korrekturBis", "planAb"], "ohne das alte Monatsurteil");
+  assert.equal(u.entnahmen.planAb, r.stufen[0].monat); assert.equal(u.entnahmen.planAb, "2027-01", "erste Stufe: nächster Monat");
   assert.equal(u.entnahmen.plan, r.planPortfolioMonat); assert.equal(Math.round(u.entnahmen.bedarf), 4200 + 640 + 910 + 150, "Bedarf, feste Ausgaben und Raten"); assert.equal(u.entnahmen.einnahmen, 2030);
   assert.equal(u.entnahmen.ist, r.istPortfolioMonat); assert.equal(u.entnahmen.seit, r.istSeit); assert.equal(u.entnahmen.korrekturBis, null);
 });

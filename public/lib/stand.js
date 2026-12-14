@@ -100,7 +100,7 @@ export function ueberblick(stand, heuteIso) {
   const e = ergebnis(stand);
   const entnahmen = {
     ist: e.istPortfolioMonat ?? null, plan: e.planPortfolioMonat, seit: e.istSeit ?? null, rechnung: e.istRechnung,
-    bedarf: e.bedarfMonat, einnahmen: e.einnahmenMonat, korrekturBis: e.korrektur?.bis ?? null,
+    bedarf: e.bedarfMonat, einnahmen: e.einnahmenMonat, korrekturBis: e.korrektur?.bis ?? null, planAb: e.stufen?.[0]?.monat ?? null,
   };
   const bankTag = String(stand.bankdaten ?? stand.erstellt ?? "").slice(0, 10);
   return { gesamt: e.gesamt, schulden: e.schuldenHeute ?? 0, netto: e.nettoVermoegen ?? e.gesamt, entnahmen, tageAlt: tageZwischen(bankTag, heuteIso) };
@@ -114,6 +114,8 @@ export function ueberblick(stand, heuteIso) {
  * der Plan im Jahr nicht, ist das der Monatsplan gleichmäßig über das Jahr. Beginnt die Zählung erst in diesem Jahr,
  * beginnt auch der Plan erst dann. Tage zählen ab dem 1. Januar (Index 0).
  * planMonate: Plan je Monat (12 Werte), planMonat: der Plan des laufenden Monats, planKurve: Plan aufsummiert je Tag.
+ * planSchnitt: Plan im Monat im Schnitt seit Beginn der Zählung (passt zu soll); planAbschnitte: Monate gleichen Plans
+ * ab dem Monat, in dem die Zählung beginnt ({ von, bis, betrag }, Monate 1–12).
  * Ergebnis null, solange es keine gezählten Entnahmen gibt.
  */
 export function entnahmenJahr(stand) {
@@ -147,8 +149,14 @@ export function entnahmenJahr(stand) {
   for (let i = 0; i < tageJahr; i++) { if (i >= s) plan += planMonate[monatVonTag(i)] * 12 / tageJahr; planKurve[i] = plan; }
   const soll = h >= s ? planKurve[h] : 0, jahresplan = planKurve[tageJahr - 1];
   const planMonat = planMonate[Number(heute.slice(5, 7)) - 1], planStart = planMonate[monatVonTag(Math.min(s, tageJahr - 1))];
+  const gezaehlt = h >= s ? h - s + 1 : 0, planSchnitt = gezaehlt ? soll / gezaehlt * tageJahr / 12 : planMonat;
+  const planAbschnitte = [];
+  for (let m = monatVonTag(Math.min(s, tageJahr - 1)); m < 12; m++) {
+    const letzter = planAbschnitte[planAbschnitte.length - 1];
+    if (letzter && Math.abs(letzter.betrag - planMonate[m]) < 0.5) letzter.bis = m + 1; else planAbschnitte.push({ von: m + 1, bis: m + 1, betrag: planMonate[m] });
+  }
   const ratio = soll > 0 ? summe / soll : summe > 0 ? 9 : 0;
   const status = soll < planStart / 2 ? "offen" : ratio <= 1.0 ? "im_plan" : ratio <= 1.15 ? "leicht_ueber" : "ueber";
   return { jahr, start, heute, tageJahr, startTag: s, heuteTag: h, ist: summe, soll, jahresplan, frei: jahresplan - summe, differenz: summe - soll,
-    status, kurve, monate, planMonat, planMonate, planKurve, brutto, korrektur: korr };
+    status, kurve, monate, planMonat, planMonate, planKurve, planSchnitt, planAbschnitte, brutto, korrektur: korr };
 }
