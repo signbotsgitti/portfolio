@@ -4,6 +4,7 @@
 // Kurven werden in echter Pixelbreite gezeichnet (zeichne).
 import { eur, prozent, prozentVz, zahl, monat, monatJahr, datum, ergebnis, ueberblick, entnahmenJahr, quoteText, fehlbetrag, tageZwischen, EREIGNIS_WORT } from "./lib/stand.js";
 import { SCHLUESSEL } from "./lib/rechnung.js";
+import { kontoKennung, depotKennung } from "./lib/messung.js";
 import { vorhersage, vorhersageFluessig } from "./lib/plan.js";
 import { wegeFuerLuecke } from "./lib/optimierung.js";
 
@@ -219,8 +220,10 @@ const chips = (l) => (l.filter(Boolean).length ? `<span class="chips">${l.filter
 /**
  * Gesamtrendite je Jahr: aus dem Startwert zum Jahresbeginn (einmal im Jahr eingetragen), dem heutigen Wert von Depots
  * und Konten und den Geldflüssen dazwischen. Nur mit Bank-Hub. Abgeschlossene Jahre stehen als Zeile darunter.
+ * Dazu zwei Eingaben: welche Depots und Konten zählen (Startwert, Endwert und Geldflüsse gelten für dieselben), und
+ * Depotüberträge von Hand (Wertpapiere, die ohne Geldbuchung kamen oder gingen).
  */
-function htmlGesamtrendite(r) {
+function htmlGesamtrendite(r, stand) {
   if (!r.messung) return "";
   const jahr = Number(String(r.istBis ?? r.heute).slice(0, 4)), start = r.startwerte ?? {}, liste = r.jahresrenditen ?? [];
   const betrag = (x) => x.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -230,12 +233,39 @@ function htmlGesamtrendite(r) {
       <p class="klein" data-meldung aria-live="polite"></p>
       <div class="reihe"><button class="knopf zweit schmal" type="submit">Übernehmen</button></div></form>`;
   const x = liste.find((y) => y.jahr === jahr);
+  const pfeil = icon("i-weiter").replace("<svg", '<svg class="pfeil"');
+
+  // Was zur Rendite zählt: je Depot und Konto wählbar
+  const ohne = new Set(r.umfangOhne ?? []), hubDa = (stand?.konten ?? []).some((k) => k.imHub), gesehen = new Set();
+  const posten = [...(stand?.depots ?? []).map((d) => ({ key: depotKennung(d), name: d.name, zusatz: ["Depot", d.nr && !String(d.name).includes(d.nr) ? d.nr : ""].filter(Boolean).join(", "), ohneHub: false })),
+    ...(stand?.konten ?? []).map((k) => ({ key: kontoKennung(k), name: k.name, zusatz: [k.bank, k.nr].filter(Boolean).join(", "), ohneHub: hubDa && !k.imHub }))]
+    .filter((p) => !gesehen.has(p.key) && gesehen.add(p.key));
+  const dabei = posten.filter((p) => !ohne.has(p.key)), blind = dabei.filter((p) => p.ohneHub);
+  const umfang = posten.length ? `<details class="klappe leise" data-umfang><summary>${pfeil}<span class="name">Was zur Rendite zählt: ${dabei.length === posten.length ? "alle Depots und Konten" : `${dabei.length} von ${posten.length}`}</span></summary>
+      <form data-form="umfang" novalidate>${posten.map((p) => `<label class="zeile mitte"><span class="b2 textzelle"><span>${esc(p.name)}</span><span class="hin">${esc([p.zusatz, p.ohneHub ? "ohne Buchungen im Bank-Hub" : ""].filter(Boolean).join(" · "))}</span></span>
+          <span class="f b2"><select class="eingabe ein" data-key="${esc(p.key)}" aria-label="${esc(`${p.name}: zählt zur Gesamtrendite`)}"><option value="ja"${ohne.has(p.key) ? "" : " selected"}>zählt mit</option><option value="nein"${ohne.has(p.key) ? " selected" : ""}>zählt nicht</option></select></span></label>`).join("")}
+        <p class="klein" data-meldung aria-live="polite"></p>
+        <div class="reihe"><button class="knopf zweit schmal" type="submit">Übernehmen</button></div></form>
+      <p class="klein">Startwert, heutiger Wert und Geldflüsse gelten für genau diese Depots und Konten. Geld an ein eigenes Konto, das nicht mitzählt, ist ein Abfluss, Geld von dort ein Zufluss. Ein Depot und sein Verrechnungskonto gehören zusammen. Nach einer Änderung muss der Startwert zur neuen Auswahl passen.</p></details>` : "";
+
+  // Depotüberträge von Hand
+  const ue = [...(r.uebertraege ?? [])].sort((a, b) => b.d.localeCompare(a.d));
+  const uebertraege = `<details class="klappe leise" data-uebertraege><summary>${pfeil}<span class="name">Depotübertrag eintragen${ue.length ? ` (${ue.length} eingetragen)` : ""}</span></summary>
+      <p class="klein">Für Wertpapiere, die ohne Geldbuchung ins Depot kamen oder es verließen, etwa von einer anderen Bank. Ohne den Eintrag zählt ihr Wert als Gewinn. Wert: Kurswert am Tag der Einbuchung, bei Anleihen mit Stückzinsen.</p>
+      <form data-form="uebertrag" novalidate>
+        <div class="zeile"><label class="f b2"><span class="bez"><span>Tag</span></span><input class="eingabe ein" type="text" inputmode="numeric" name="am" placeholder="TT.MM.JJJJ" autocomplete="off" aria-label="Tag der Einbuchung"></label>
+          <label class="f b2"><span class="bez"><span>Wert in €</span></span><input class="eingabe ein" type="text" inputmode="decimal" name="betrag" autocomplete="off" aria-label="Wert des Depotübertrags in Euro"></label></div>
+        <div class="zeile"><label class="f b4"><span class="bez"><span>Richtung</span></span><select class="eingabe ein" name="richtung" aria-label="Richtung des Depotübertrags"><option value="zu" selected>Zugang ins Depot</option><option value="ab">Abgang aus dem Depot</option></select></label></div>
+        <p class="klein" data-meldung aria-live="polite"></p>
+        <div class="reihe"><button class="knopf zweit schmal" type="submit">Eintragen</button></div></form>
+      ${ue.length ? `<table class="tab eng" data-uebertrag-liste><tbody>${ue.map((u) => `<tr><td>${datum(u.d)} ${u.ab ? "Abgang" : "Zugang"}
+          <span class="knopfzeile"><button class="textknopf" type="button" data-akt="uebertrag-weg" data-id="${esc(u.id)}" aria-label="${esc(`Depotübertrag vom ${datum(u.d)} entfernen`)}">Entfernen</button></span></td><td class="r">${zahl(u.wert)}</td></tr>`).join("")}</tbody></table>` : ""}</details>`;
   let jetzt;
   if (!start[jahr]) jetzt = `<h3>Gesamtrendite ${jahr}</h3>
-      <p class="satz">Dafür braucht die App einmal im Jahr den Wert von Depots und Konten zum Jahresbeginn. Zuflüsse und Entnahmen kennt sie aus den Buchungen im Bank-Hub.</p>${formular(jahr)}`;
+      <p class="satz">Dafür braucht die App einmal im Jahr den Wert von Depots und Konten zum Jahresbeginn. Zuflüsse und Entnahmen kennt sie aus den Buchungen im Bank-Hub.</p>${formular(jahr)}${umfang}${uebertraege}`;
   else if (!x) jetzt = `<h3>Gesamtrendite ${jahr}</h3>
       <p class="satz">Der Startwert vom ${datum(start[jahr].d)} ist eingetragen: ${eur(start[jahr].wert)}. Die Rendite steht hier, sobald die Buchungen aus dem Bank-Hub geladen sind.</p>
-      <details class="klappe leise"><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span class="name">Startwert ${jahr} ändern</span></summary>${formular(jahr)}</details>`;
+      <details class="klappe leise"><summary>${pfeil}<span class="name">Startwert ${jahr} ändern</span></summary>${formular(jahr)}</details>${umfang}${uebertraege}`;
   else {
     const spaet = x.ersteBuchung && tageZwischen(x.von, x.ersteBuchung) > 35;
     const probe = (x.probe ?? []).map((k) => `<li><span class="name">${esc(k.name)}<span class="unter">${esc([k.bank, k.nr].filter(Boolean).join(", "))}</span></span><span class="wert">${betrag(k.saldo)} €</span></li>`).join("");
@@ -245,17 +275,21 @@ function htmlGesamtrendite(r) {
         <div><p class="was">Tage</p><p class="wie">${x.tage}</p></div></div>
       <dl class="angaben" data-jahr-angaben><div><dt>Startwert am ${datum(x.von)}</dt><dd>${eur(x.start)}</dd></div>
         <div><dt>Zuflüsse von außen</dt><dd>${eur(x.zu)}</dd></div>
+        ${x.ueber?.zu ? `<div data-ueber="zu"><dt>darin Depotüberträge</dt><dd>${eur(x.ueber.zu)}</dd></div>` : ""}
         <div><dt>Entnahmen und andere Abflüsse</dt><dd>${eur(x.ab)}</dd></div>
+        ${x.ueber?.ab ? `<div data-ueber="ab"><dt>darin Depotüberträge</dt><dd>${eur(x.ueber.ab)}</dd></div>` : ""}
         <div><dt>Wert am ${datum(x.bis)}</dt><dd>${eur(x.ende)}</dd></div>
         <div><dt>Im Schnitt gebundenes Kapital</dt><dd>${eur(x.kapital)}</dd></div>
         <div><dt>Im Gewinn: erkannte Zinsen und Ausschüttungen</dt><dd>${eur(x.ertraege ?? 0)}</dd></div></dl>
-      <p class="klein">Gewinn: Wert heute minus Startwert, plus Abflüsse, minus Zuflüsse. Rendite: Gewinn geteilt durch das im Schnitt gebundene Kapital; jeder Geldfluss zählt ab seinem Buchungstag (${x.buchungen} ${x.buchungen === 1 ? "Buchung" : "Buchungen"} aus dem Bank-Hub). Zinsen und Ausschüttungen sind Gewinn, kein Zufluss.</p>
+      <p class="klein">Gewinn: Wert heute minus Startwert, plus Abflüsse, minus Zuflüsse. Rendite: Gewinn geteilt durch das im Schnitt gebundene Kapital; jeder Geldfluss zählt ab seinem Buchungstag (${x.buchungen} ${x.buchungen === 1 ? "Buchung" : "Buchungen"} aus dem Bank-Hub${x.ueber ? `, ${x.ueber.anzahl} ${x.ueber.anzahl === 1 ? "Depotübertrag" : "Depotüberträge"} von Hand` : ""}). Zinsen und Ausschüttungen sind Gewinn, kein Zufluss.</p>
+      ${blind.length ? `<p class="klein achtung" data-ohne-hub>Ohne Buchungen im Bank-Hub: ${esc(und(blind.map((p) => p.name)))}. Geld, das von außen direkt dorthin kommt oder von dort nach außen geht, fehlt in der Rechnung.</p>` : ""}
       ${spaet ? `<p class="klein achtung" data-jahr-warnung>Die Buchungen im Bank-Hub beginnen erst am ${datum(x.ersteBuchung)}. Geldflüsse davor fehlen; die Rendite ist so nicht belastbar.</p>` : ""}
       <div class="reihe"><button class="knopf zweit schmal" type="button" data-akt="jahr-buchungen" data-jahr="${jahr}">Buchungen zeigen</button></div>
       <div data-jahr-buchungen="${jahr}" aria-live="polite"></div>
       ${probe ? `<details class="klappe leise" data-probe><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span class="name">Probe: Kontostände am ${datum(x.von)}</span></summary><ul class="liste">${probe}</ul>
         <p class="klein">Aus dem heutigen Stand und allen Buchungen seither zurückgerechnet. Stimmen sie mit deinem Kontoauszug überein, sind die Buchungen im Bank-Hub vollständig.</p></details>` : ""}
-      <details class="klappe leise"><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span class="name">Startwert ${jahr} ändern</span></summary>${formular(jahr)}<p class="klein">Ein leerer Wert entfernt den Startwert.</p></details>`;
+      ${umfang}${uebertraege}
+      <details class="klappe leise"><summary>${pfeil}<span class="name">Startwert ${jahr} ändern</span></summary>${formular(jahr)}<p class="klein">Ein leerer Wert entfernt den Startwert.</p></details>`;
   }
   const frueher = liste.filter((y) => y.jahr !== jahr);
   const tabelle = frueher.length ? `<h3>Frühere Jahre</h3>
@@ -276,16 +310,20 @@ export function htmlJahrBuchungen(x) {
   const knopf = (art, text, b) => `<button class="textknopf" type="button" data-akt="buchung-art" data-id="${esc(b.id)}" data-art="${art}" aria-label="${esc(`${text}: ${tag(b.tag)} ${b.wer}, ${zahl(b.betrag)} €`)}">${text}</button>`;
   const KNOEPFE = { zu: [["ertrag", "Ist Ertrag"], ["intern", "Zählt nicht"]], ab: [["intern", "Zählt nicht"]], ertraege: [["fluss", "Ist Zufluss"]], intern: [] };
   const zusatz = (b) => (b.hand ? "von dir zugeordnet" : b.regel ? "nach Regel" : "");
+  const anzahl = (l) => { const k = l.filter((b) => b.ueber).length, n = l.length - k;
+    return [n || !k ? `${n} ${n === 1 ? "Buchung" : "Buchungen"}` : "", k ? `${k} ${k === 1 ? "Depotübertrag" : "Depotüberträge"}` : ""].filter(Boolean).join(", "); };
   const gruppe = (name, titel, l, summe, leer, davor = "") => {
     if (!l.length) return `<h3>${titel}</h3>${davor}<p class="klein" data-buchungen="${name}">${leer}</p>`;
-    const zeilen = l.slice(0, MAX).map((b) => `<tr><td>${tag(b.tag)} ${esc(b.wer)}<span class="unter">${esc([b.konto, b.zweck, zusatz(b)].filter(Boolean).join(" · "))}</span>
-        <span class="knopfzeile">${KNOEPFE[name].map(([art, text]) => knopf(art, text, b)).join("")}${b.hand ? knopf("auto", "Zurücksetzen", b) : ""}</span></td><td class="r">${zahl(b.betrag)}</td></tr>`).join("");
-    return `<h3>${titel}</h3>${davor}<table class="tab eng" data-buchungen="${name}"><tbody>${zeilen}</tbody>${summe === null ? "" : `<tfoot><tr class="summe"><td>${l.length} ${l.length === 1 ? "Buchung" : "Buchungen"}</td><td class="r">${zahl(summe)}</td></tr></tfoot>`}</table>
+    const zeilen = l.slice(0, MAX).map((b) => (b.ueber ? `<tr data-ueber><td>${tag(b.tag)} Depotübertrag<span class="unter">von dir eingetragen</span>
+        <span class="knopfzeile"><button class="textknopf" type="button" data-akt="uebertrag-weg" data-id="${esc(b.ueber)}" aria-label="${esc(`Depotübertrag vom ${tag(b.tag)} entfernen`)}">Entfernen</button></span></td><td class="r">${zahl(b.betrag)}</td></tr>`
+      : `<tr><td>${tag(b.tag)} ${esc(b.wer)}<span class="unter">${esc([b.konto, b.zweck, zusatz(b)].filter(Boolean).join(" · "))}</span>
+        <span class="knopfzeile">${KNOEPFE[name].map(([art, text]) => knopf(art, text, b)).join("")}${b.hand ? knopf("auto", "Zurücksetzen", b) : ""}</span></td><td class="r">${zahl(b.betrag)}</td></tr>`)).join("");
+    return `<h3>${titel}</h3>${davor}<table class="tab eng" data-buchungen="${name}"><tbody>${zeilen}</tbody>${summe === null ? "" : `<tfoot><tr class="summe"><td>${anzahl(l)}</td><td class="r">${zahl(summe)}</td></tr></tfoot>`}</table>
       ${l.length > MAX ? `<p class="klein">Gezeigt sind die ersten ${MAX}; die Summe gilt für alle.</p>` : ""}`;
   };
   // mehrere Zuflüsse von derselben Gegenseite: alle auf einmal als Ertrag (das gilt dann als Regel weiter)
   const jeQuelle = new Map();
-  for (const b of x.liste.zu) if (!b.hand) { const q = jeQuelle.get(b.quelle) ?? { wer: b.wer, n: 0, summe: 0 }; q.n++; q.summe += b.betrag; jeQuelle.set(b.quelle, q); }
+  for (const b of x.liste.zu) if (!b.hand && !b.ueber) { const q = jeQuelle.get(b.quelle) ?? { wer: b.wer, n: 0, summe: 0 }; q.n++; q.summe += b.betrag; jeQuelle.set(b.quelle, q); }
   const von = (wer) => (wer === "ohne Angabe" ? "ohne Angabe der Gegenseite" : `von „${esc(wer)}“`);
   const alle = [...jeQuelle].filter(([, q]) => q.n >= 2).sort((p, q) => q[1].n - p[1].n).slice(0, 6)
     .map(([quelle, q]) => `<button class="textknopf" type="button" data-akt="quelle-ertrag" data-quelle="${esc(quelle)}" data-an="1">Alle ${q.n} Eingänge ${von(q.wer)} sind Ertrag (${eur(q.summe)})</button>`).join("");
@@ -363,7 +401,7 @@ export function htmlVermoegen(stand) {
     <section class="feld"><header><h2>Konten</h2><span class="rechts">${eur(r.konten)}</span></header><ul class="liste">${konten}</ul></section>
     ${werte ? `<section class="feld"><header><h2>Immobilien und weitere Werte</h2><span class="rechts">${eur(r.weitere)}</span></header><ul class="liste mit-farbe">${werte}</ul></section>` : ""}
     ${schulden ? `<section class="feld"><header><h2>Darlehen</h2><span class="rechts">−${eur(r.schuldenHeute)}</span></header><ul class="liste">${schulden}</ul></section>` : ""}
-    <section class="feld" data-wertentwicklung><header><h2>Wertentwicklung</h2></header>${htmlGesamtrendite(r)}${r.messung ? `<h3>Seit Beginn der Messung</h3>` : ""}${entwicklung}</section>`;
+    <section class="feld" data-wertentwicklung><header><h2>Wertentwicklung</h2></header>${htmlGesamtrendite(r, stand)}${r.messung ? `<h3>Seit Beginn der Messung</h3>` : ""}${entwicklung}</section>`;
 }
 
 // ---------------------------------------------------------------- Entnahmen

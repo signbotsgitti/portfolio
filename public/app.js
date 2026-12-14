@@ -8,11 +8,11 @@ import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, entnahmenJahr, eur, feh
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent, leseTag, leseZahl } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlJahrBuchungen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { themenZustand } from "./lib/zustand.js";
-import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage, messpunkt, jahreMitStart, jahresrendite } from "./lib/bankhub.js";
+import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage, messpunkt, jahreMitStart, jahresrendite, imUmfang, jahrZuTag } from "./lib/bankhub.js";
 import { vorgaenger, fuegeEin } from "./lib/messung.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.7.0";
+const VERSION = "2.8.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -31,7 +31,8 @@ const S = {
   stand: null, rev: 0, updatedAt: null,   // Bankdaten vom Surface
   hub: null,                              // Konten aus dem Bank-Hub: { eingerichtet, konten, stand, fehler } (ohne IBANs, nur im Speicher)
   hubTage: null,                          // Tagessummen der Entnahmen aus dem Bank-Hub, zuletzt gerechnet (auf dem Gerät verschlüsselt abgelegt)
-  messung: null, messRev: 0,              // Messung (Fach „messung“): { v: 1, punkte: [...], start: { Jahr: { d, wert } }, jahre: { Jahr: Ergebnis } }
+  messung: null, messRev: 0,              // Messung (Fach „messung“): { v: 1, punkte: [...], start: { Jahr: { d, wert } }, jahre: { Jahr: Ergebnis },
+                                          //   umfang: { ohne: [Kennung] }, uebertraege: [{ id, d, wert, ab }], zuordnung, ertragVon }
   plan: null, planRev: 0,                 // Einstellungen der App (null: noch keine, dann gilt der Plan im Stand)
   planAlt: false,                         // der Plan ist beim Laden umgerechnet und noch nicht neu gespeichert: "v08" (frühere Fassung) | "bedarf" (feste Ausgaben aus dem Betrag gelöst) | false
   wirk: null,                             // Stand mit angewendeten Einstellungen; damit wird gerechnet und angezeigt
@@ -115,7 +116,8 @@ function regelwerk() { return { zuordnung: S.messung?.zuordnung ?? {}, ertragVon
 function mitHub(plan) {
   if (!S.stand || pruefe(S.stand)) return S.stand;
   const st = mitBankhub(S.stand, S.hub?.konten, hubAuswahl(plan)), ht = hubTageFuer(plan);
-  return ht ? { ...st, tage: ht.tage, zaehlung: ht.zaehlung, tageBis: ht.bis, messung: S.messung?.punkte ?? [], messungStart: S.messung?.start ?? {}, messungJahre: S.messung?.jahre ?? {} } : st;
+  return ht ? { ...st, tage: ht.tage, zaehlung: ht.zaehlung, tageBis: ht.bis, messung: S.messung?.punkte ?? [], messungStart: S.messung?.start ?? {}, messungJahre: S.messung?.jahre ?? {},
+    messungUmfang: S.messung?.umfang?.ohne ?? [], messungUeber: S.messung?.uebertraege ?? [] } : st;
 }
 function setzeWirk() {
   S.wirk = S.stand && !pruefe(S.stand) ? wirksam(mitHub(S.plan), S.plan) : S.stand;
@@ -189,7 +191,10 @@ async function messe(nochmal = true) {
   const neu = { ...(alt ?? {}), v: 1, punkte: fuegeEin(punkteAlt, p) }; // alles Übrige (Startwerte, Zuordnungen) bleibt
   if (Object.keys(start).length) {
     neu.start = start;
-    neu.jahre = jahreMitStart(hubDaten, { start, jahreAlt: alt?.jahre ?? {}, punkt: p, auswahl, surfaceNr: nr, geladenSeit: hubGeladenSeit, konten: S.wirk.konten, heute: heute(), ...regelwerk() });
+    // Startwert, Endwert und Geldflüsse für dieselben Depots und Konten: nur die, die zur Gesamtrendite zählen
+    const u = imUmfang(S.wirk, hubDaten, { auswahl, surfaceNr: nr, ohne: alt?.umfang?.ohne ?? [], heute: heute() });
+    neu.jahre = jahreMitStart(hubDaten, { start, jahreAlt: alt?.jahre ?? {}, punkt: u.punkt, auswahl: u.auswahl, surfaceNr: u.surfaceNr, geladenSeit: hubGeladenSeit, konten: u.konten, heute: heute(),
+      uebertraege: alt?.uebertraege ?? [], ...regelwerk() });
   } else { delete neu.start; delete neu.jahre; }
   if (JSON.stringify(neu) === JSON.stringify(alt)) return;
   await schreibeMessung(neu, nochmal ? () => messe(false) : null);
@@ -256,12 +261,86 @@ async function setzeStartwert(form) {
     if (!Object.keys(start).length) { delete neu.start; delete neu.jahre; }
     await schreibeMessung(neu);
     // reichen die geladenen Buchungen nicht bis zum Startwert zurück, den Bank-Hub neu laden; sonst gleich rechnen
-    if (hubDaten && hubSeit() < hubGeladenSeit) { hubDaten = null; await ladeHub(); } else await messe();
+    await rechneMessungNeu();
     render();
     toast(wertText === "" ? "Startwert entfernt." : "Startwert übernommen.");
   } catch {
     knopf.disabled = false;
     meldung.textContent = "Das hat nicht geklappt. Bitte noch einmal versuchen.";
+  }
+}
+
+/** Nach einer Änderung an der Messung neu rechnen; reichen die geladenen Buchungen nicht weit genug zurück, den Bank-Hub neu laden. */
+async function rechneMessungNeu() {
+  if (hubDaten && hubSeit() < hubGeladenSeit) { hubDaten = null; await ladeHub(); } else await messe();
+}
+/**
+ * Auswahl, welche Depots und Konten zur Gesamtrendite zählen (Vermögen, Wertentwicklung). Gespeichert werden die Kennungen
+ * der ausgenommenen (letzte vier Ziffern oder Name, wie im Datenstand). Startwert, Endwert und Geldflüsse gelten dann für
+ * dieselben Depots und Konten.
+ */
+async function setzeUmfang(form) {
+  const meldung = $("[data-meldung]", form), knopf = $("button[type=submit]", form);
+  const felder = [...form.querySelectorAll("select[data-key]")], ohne = felder.filter((f) => f.value === "nein").map((f) => f.dataset.key);
+  if (felder.length && ohne.length === felder.length) { meldung.textContent = "Mindestens ein Depot oder Konto muss zählen."; return; }
+  knopf.disabled = true; meldung.textContent = "";
+  try {
+    await aendereMessung((m) => { const neu = { ...m }; if (ohne.length) neu.umfang = { ohne }; else delete neu.umfang; return neu; });
+    await messe();
+    render();
+    toast("Auswahl übernommen.");
+  } catch {
+    knopf.disabled = false;
+    meldung.textContent = "Das hat nicht geklappt. Bitte noch einmal versuchen.";
+  }
+}
+/**
+ * Depotübertrag von Hand eintragen oder entfernen: Wertpapiere, die ohne Geldbuchung ins Depot kamen oder es verließen.
+ * Er zählt wie ein Geldfluss seines Tages, in der Gesamtrendite seines Jahres und in der Messung. Das betroffene Jahr
+ * wird neu gerechnet, wenn es das laufende oder das vorige ist (so weit zurück lädt die App die Buchungen); ein älteres
+ * Jahr bleibt, wie es gerechnet wurde. Ergebnis: dieses ältere Jahr oder null.
+ */
+async function aendereUebertraege(aendere, tag) {
+  const grenze = Number(heute().slice(0, 4)) - 1;
+  let bleibt = null;
+  await aendereMessung((m) => {
+    const neu = { ...m }, liste = aendere(m.uebertraege ?? []), jahr = jahrZuTag(m.start, tag);
+    if (liste.length) neu.uebertraege = liste; else delete neu.uebertraege;
+    bleibt = jahr && neu.jahre?.[jahr] && Number(jahr) < grenze ? jahr : null;
+    if (jahr && neu.jahre?.[jahr] && !bleibt) { neu.jahre = { ...neu.jahre }; delete neu.jahre[jahr]; }
+    return neu;
+  });
+  await rechneMessungNeu();
+  return bleibt;
+}
+async function setzeUebertrag(form) {
+  const meldung = $("[data-meldung]", form), knopf = $("button[type=submit]", form);
+  const tag = leseTag($('[name="am"]', form).value), wert = leseZahl($('[name="betrag"]', form).value), ab = $('[name="richtung"]', form).value === "ab";
+  const fehler = !tag ? "Bitte den Tag der Einbuchung angeben, etwa 15.03.2026." : tag > heute() ? "Der Tag liegt in der Zukunft."
+    : wert === null || !(wert > 0) ? "Bitte den Wert in Euro angeben, etwa 50.000." : null;
+  if (fehler) { meldung.textContent = fehler; return; }
+  knopf.disabled = true; meldung.textContent = "";
+  const eintrag = { id: Math.random().toString(36).slice(2, 10), d: tag, wert: Math.round(wert * 100) / 100, ...(ab ? { ab: 1 } : {}) };
+  try {
+    const bleibt = await aendereUebertraege((liste) => [...liste, eintrag].sort((x, y) => x.d.localeCompare(y.d)), tag);
+    render();
+    toast(bleibt ? `Eingetragen. Das Jahr ${bleibt} liegt zu weit zurück und wird nicht neu gerechnet.` : "Depotübertrag eingetragen.");
+  } catch {
+    knopf.disabled = false;
+    meldung.textContent = "Das hat nicht geklappt. Bitte noch einmal versuchen.";
+  }
+}
+async function entferneUebertrag(el) {
+  const id = el.dataset.id, alt = (S.messung?.uebertraege ?? []).find((x) => x.id === id);
+  if (!alt) return;
+  el.disabled = true;
+  try {
+    const bleibt = await aendereUebertraege((liste) => liste.filter((x) => x.id !== id), alt.d);
+    render();
+    toast(bleibt ? `Entfernt. Das Jahr ${bleibt} liegt zu weit zurück und wird nicht neu gerechnet.` : "Depotübertrag entfernt.");
+  } catch {
+    el.disabled = false;
+    toast("Das hat nicht geklappt. Bitte noch einmal versuchen.");
   }
 }
 
@@ -334,7 +413,8 @@ function hubFehler(err) {
 }
 /**
  * Ab diesem Tag werden die Buchungen aus dem Bank-Hub geladen: Dezember des Vorjahres; früher, wenn ein Startwert des
- * laufenden oder des vorigen Jahres weiter zurückliegt und dessen Jahr noch nicht abgeschlossen ist.
+ * laufenden oder des vorigen Jahres weiter zurückliegt und dessen Jahr noch nicht abgeschlossen ist (auch, wenn sein
+ * Ergebnis nach einem nachgetragenen Depotübertrag neu zu rechnen ist).
  */
 function hubSeit() {
   const jahr = Number(heute().slice(0, 4));
@@ -615,8 +695,9 @@ function zeigeJahrBuchungen() {
   const ziel = jahrBuchungen === null ? null : $(`[data-jahr-buchungen="${jahrBuchungen}"]`), knopf = $('[data-akt="jahr-buchungen"]');
   if (!ziel) { jahrBuchungen = null; return; }
   const s = S.messung?.start?.[jahrBuchungen], j = S.messung?.jahre?.[jahrBuchungen];
-  const x = hubDaten && s && j && s.d >= hubGeladenSeit
-    ? jahresrendite(hubDaten, { start: s, ende: { d: j.bis, wert: j.ende }, auswahl: hubAuswahl(basisPlan()), surfaceNr: surfaceNr(), einzeln: true, ...regelwerk() }) : null;
+  const u = hubDaten && S.wirk ? imUmfang(S.wirk, hubDaten, { auswahl: hubAuswahl(basisPlan()), surfaceNr: surfaceNr(), ohne: S.messung?.umfang?.ohne ?? [], heute: heute() }) : null;
+  const x = u && s && j && s.d >= hubGeladenSeit
+    ? jahresrendite(hubDaten, { start: s, ende: { d: j.bis, wert: j.ende }, auswahl: u.auswahl, surfaceNr: u.surfaceNr, einzeln: true, uebertraege: S.messung?.uebertraege ?? [], ...regelwerk() }) : null;
   ziel.innerHTML = htmlJahrBuchungen(x);
   if (knopf) knopf.textContent = "Buchungen ausblenden";
 }
@@ -730,6 +811,8 @@ document.addEventListener("submit", (e) => {
   if (form.dataset.form === "entsperren") entsperren(form);
   else if (form.dataset.form === "einstellungen") speichern();
   else if (form.dataset.form === "startwert") setzeStartwert(form);
+  else if (form.dataset.form === "umfang") setzeUmfang(form);
+  else if (form.dataset.form === "uebertrag") setzeUebertrag(form);
 });
 function beiEingabe(e) {
   if (e.target.matches?.("[data-alter-regler]")) { S.planZeile = Number(e.target.value) || 0; zeigeAblesung($("#app"), S.wirk, S.planZeile, S.kaufkraft); return; }
@@ -859,6 +942,7 @@ document.addEventListener("click", async (e) => {
   }
   else if (akt === "buchung-art") setzeZuordnung(el);
   else if (akt === "quelle-ertrag") setzeQuelle(el);
+  else if (akt === "uebertrag-weg") entferneUebertrag(el);
   else if (akt === "jahr-buchungen") {
     const jahr = Number(el.dataset.jahr);
     if (jahrBuchungen === jahr) { jahrBuchungen = null; render(); } else { jahrBuchungen = jahr; zeigeJahrBuchungen(); }

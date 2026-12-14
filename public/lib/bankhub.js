@@ -5,7 +5,7 @@
 // Kontostand), und im Plan die Kennungen der gewählten Konten.
 
 import { SCHLUESSEL } from "./rechnung.js";
-import { tageZwischen } from "./messung.js";
+import { tageZwischen, kontoKennung, depotKennung } from "./messung.js";
 
 /** Adresse des Moduls; gleiche Adresse wie Tragweite (…github.io), deshalb mit script-src 'self' erlaubt. */
 export const MODUL = "/bankhub/lib/anbindung-v1.js";
@@ -83,7 +83,8 @@ export function auswahlVon(plan, hub, standKonten) {
  * Datenstand mit den Kontoständen aus dem Hub. Ein gewähltes Hub-Konto, das Tragweite schon kennt, liefert den
  * Kontostand, wenn er neuer ist; ein gewähltes neues Konto kommt hinzu; ein bekanntes, aber abgewähltes Konto zählt
  * nicht mehr zum Vermögen. Konten ohne Gegenstück im Hub (etwa Depots oder Banken ohne Freigabe) bleiben, wie sie sind.
- * Jedes Konto trägt quelle: "bankhub" oder "surface".
+ * Jedes Konto trägt quelle: "bankhub" oder "surface"; hubId, wenn der Kontostand aus dem Hub kommt, und imHub, wenn es
+ * zu einem gewählten Hub-Konto gehört (dann gibt es seine Buchungen, auch wenn der Kontostand vom Surface der neuere ist).
  */
 export function mitBankhub(stand, hub, auswahl) {
   if (!stand || !hub?.length) return stand;
@@ -98,9 +99,9 @@ export function mitBankhub(stand, hub, auswahl) {
     if (weg.has(k)) continue;
     const h = ersetzt.get(k);
     const neuer = h && h.saldo !== null && (!k.saldoDatum || zeitpunkt(h.saldoDatum) >= zeitpunkt(k.saldoDatum));
-    konten.push(neuer ? { ...k, saldo: h.saldo, saldoDatum: h.saldoDatum, quelle: "bankhub", hubId: h.id } : { ...k, quelle: "surface" });
+    konten.push(neuer ? { ...k, saldo: h.saldo, saldoDatum: h.saldoDatum, quelle: "bankhub", hubId: h.id, imHub: true } : { ...k, quelle: "surface", ...(h ? { imHub: true } : {}) });
   }
-  for (const h of hub) if (gewaehlt.has(h.id) && !z.get(h.id).konto) konten.push({ name: h.name, bank: h.bank, nr: h.nr, saldo: h.saldo, saldoDatum: h.saldoDatum, quelle: "bankhub", hubId: h.id });
+  for (const h of hub) if (gewaehlt.has(h.id) && !z.get(h.id).konto) konten.push({ name: h.name, bank: h.bank, nr: h.nr, saldo: h.saldo, saldoDatum: h.saldoDatum, quelle: "bankhub", hubId: h.id, imHub: true });
   return { ...stand, konten };
 }
 
@@ -174,6 +175,16 @@ export function hubTage(daten, { auswahl = [], surfaceNr = [], ausgenommen = [],
   return { tage, zaehlung };
 }
 
+/** Je Hub-Konto die Summe der Buchungen nach dem Tag d bis einschließlich bis (Eingang positiv): zum Zurückrechnen des Kontostands. */
+function spaeterJeKonto(daten, d, bis) {
+  const spaeter = new Map();
+  for (const u of daten?.umsaetze ?? []) {
+    const b = Math.abs(Number(u.betrag));
+    if (u.buchungstag > d && u.buchungstag <= bis && Number.isFinite(b)) spaeter.set(u.konto_id, (spaeter.get(u.konto_id) ?? 0) + (u.richtung === "ausgang" ? -b : b));
+  }
+  return spaeter;
+}
+
 /** Kurze Kennung einer Zeichenfolge (nicht umkehrbar genug für Geheimes; hier nur, um eine geänderte Kontenauswahl zu erkennen). */
 function kennung(text) {
   let h = 5381;
@@ -206,11 +217,7 @@ export function messpunkt(stand, daten, { auswahl = [], surfaceNr = [], vorher =
     x[0] += p.anzahl ?? 0; x[1] = cent(x[1] + (p.wert ?? 0)); pos[p.isin] = x;
     if (p.wkn) wkn.set(String(p.wkn).toUpperCase(), p.isin);
   }
-  const spaeter = new Map(); // je Hub-Konto: Summe der Buchungen nach dem Tag der Bankdaten
-  for (const u of daten?.umsaetze ?? []) {
-    const b = Math.abs(Number(u.betrag));
-    if (u.buchungstag > d && u.buchungstag <= bis && Number.isFinite(b)) spaeter.set(u.konto_id, (spaeter.get(u.konto_id) ?? 0) + (u.richtung === "ausgang" ? -b : b));
-  }
+  const spaeter = spaeterJeKonto(daten, d, bis);
   let kon = 0;
   const teile = [];
   for (const k of stand.konten ?? []) { kon += (k.saldo ?? 0) - (k.hubId ? spaeter.get(k.hubId) ?? 0 : 0); teile.push(k.hubId ? `h${k.hubId}` : `k${k.nr ?? k.name}`); }
@@ -242,6 +249,33 @@ export function messpunkt(stand, daten, { auswahl = [], surfaceNr = [], vorher =
   return p;
 }
 
+/**
+ * Umfang der Gesamtrendite. Der Nutzer kann Depots und Konten ausnehmen (ohne: Kennungen, siehe kontoKennung und
+ * depotKennung in lib/messung.js), etwa wenn sein Startwert nur für eine Bank gilt. Startwert, Endwert und Geldflüsse
+ * gelten dann für dieselben Depots und Konten: Geld an ein ausgenommenes eigenes Konto ist ein Abfluss, Geld von dort
+ * ein Zufluss. stand: Datenstand mit den Kontoständen aus dem Hub (mitBankhub).
+ * Ergebnis: auswahl (gewählte Hub-Konten im Umfang), surfaceNr (Konten nur vom Surface im Umfang), konten (Konten des
+ * Datenstands im Umfang), punkt { d, dep, kon } (Wert im Umfang zum Tag der Bankdaten; Kontostände aus dem Hub wie im
+ * Messpunkt auf diesen Tag zurückgerechnet).
+ */
+export function imUmfang(stand, daten, { auswahl = [], surfaceNr = [], ohne = [], heute = null } = {}) {
+  const aus = new Set(ohne ?? []), d = String(stand.heute).slice(0, 10), bis = heute && heute > d ? heute : d;
+  const spaeter = spaeterJeKonto(daten, d, bis);
+  const hubKennung = new Map((daten?.konten ?? []).map((k) => [k.konto_id, kontoKennung({ nr: nrVon(k.iban), name: k.produkt || k.name || "Konto" })]));
+  const konten = (stand.konten ?? []).filter((k) => !aus.has(kontoKennung(k)));
+  let dep = 0, kon = 0;
+  for (const depot of stand.depots ?? []) if (!aus.has(depotKennung(depot))) for (const p of depot.positionen ?? []) dep += p.wert ?? 0;
+  for (const k of konten) kon += (k.saldo ?? 0) - (k.hubId ? spaeter.get(k.hubId) ?? 0 : 0);
+  return { auswahl: auswahl.filter((id) => !aus.has(hubKennung.get(id))), surfaceNr: surfaceNr.filter((nr) => !aus.has(kontoKennung({ nr }))), konten, punkt: { d, dep: cent(dep), kon: cent(kon) } };
+}
+
+/** Das Jahr mit Startwert, in dessen Zeitraum der Tag d fällt (nach seinem Stichtag, bis zum Stichtag des Folgejahrs); sonst null. */
+export function jahrZuTag(start, d) {
+  let treffer = null;
+  for (const j of Object.keys(start ?? {}).sort()) { const n = start[String(Number(j) + 1)]; if (start[j].d < d && (!n || d <= n.d)) treffer = j; }
+  return treffer;
+}
+
 /** Ein als Ertrag erkannter Eingang über diesem Anteil des ganzen Werts gilt als Geld von außen (kein Ertrag ist so groß). */
 const ERTRAG_HOECHSTENS = 0.05;
 
@@ -256,13 +290,16 @@ const ERTRAG_HOECHSTENS = 0.05;
  * gewinn, kapital, rendite (null, wenn nicht rechenbar), buchungen,
  * ersteBuchung (früheste geladene Buchung der gewählten Konten: liegt sie deutlich nach von, fehlen Geldflüsse) }.
  * zuordnung, ertragVon: Berichtigungen des Nutzers (siehe regeln).
+ * uebertraege: Depotüberträge von Hand [{ id, d, wert, ab }] (siehe lib/messung.js). Im Zeitraum zählen sie wie ein
+ * Geldfluss ihres Tages: Zugang als Zufluss, Abgang als Abfluss. Dann steht im Ergebnis ueber { zu, ab, anzahl } (in
+ * zu und ab enthalten) und in der Liste je Übertrag ein Eintrag mit ueber: Kennung.
  * einzeln: dazu liste { zu, ab, ertraege, intern } mit den einzelnen Buchungen (Kennung, Tag, Betrag, Konto, Gegenseite,
  * Zweck, hand: Zuordnung von Hand, regel: Ertrag nach Gegenseite, quelle: Kennung der Gegenseite), nach Tag geordnet;
  * intern enthält nur, was der Nutzer selbst so zugeordnet hat. Dazu quellen: die Gegenseiten, deren Eingänge als
  * Ertrag gelten, mit Namen, soweit eine Buchung ihn zeigt. Die Liste ist nur zum Ansehen auf dem Gerät gedacht und
  * wird nirgends abgelegt.
  */
-export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = [], einzeln = false, zuordnung = {}, ertragVon = [] } = {}) {
+export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = [], einzeln = false, zuordnung = {}, ertragVon = [], uebertraege = [] } = {}) {
   const T = tageZwischen(start.d, ende.d);
   if (!(T > 0) || !(start.wert > 0)) return null;
   const { art, fest, nachId, nachIban, text } = regeln(daten, { auswahl, surfaceNr, ausgenommen: [], zuordnung, ertragVon });
@@ -287,10 +324,19 @@ export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = []
     liste?.[f > 0 ? "ab" : "zu"].push(eintrag(u, b));
     gewichtet += f * (T - tageZwischen(start.d, u.buchungstag)) / T;
   }
+  const ueber = { zu: 0, ab: 0, anzahl: 0 };
+  for (const x of uebertraege ?? []) {
+    if (!(x?.wert > 0) || !x.d || x.d <= start.d || x.d > ende.d) continue;
+    const f = x.ab ? x.wert : -x.wert; // hinaus positiv
+    ueber.anzahl++;
+    if (f > 0) { ab += f; ueber.ab += f; } else { zu -= f; ueber.zu -= f; }
+    gewichtet += f * (T - tageZwischen(start.d, x.d)) / T;
+    liste?.[f > 0 ? "ab" : "zu"].push({ ueber: x.id, tag: x.d, betrag: cent(x.wert), richtung: x.ab ? "ausgang" : "eingang", konto: "", wer: "Depotübertrag", zweck: "", hand: null, regel: false, quelle: null });
+  }
   const gewinn = ende.wert - start.wert + ab - zu, kapital = start.wert - gewichtet;
   if (liste) for (const l of Object.values(liste)) l.sort((x, y) => x.tag.localeCompare(y.tag) || y.betrag - x.betrag);
   return { ...(liste ? { liste, quellen: [...quellen.values()] } : {}), von: start.d, bis: ende.d, tage: T, start: cent(start.wert), ende: cent(ende.wert), zu: cent(zu), ab: cent(ab), ertraege: cent(ertraege), gewinn: cent(gewinn), kapital: cent(kapital),
-    rendite: kapital > 0 ? gewinn / kapital : null, buchungen, ersteBuchung: erste };
+    rendite: kapital > 0 ? gewinn / kapital : null, buchungen, ersteBuchung: erste, ...(ueber.anzahl ? { ueber: { zu: cent(ueber.zu), ab: cent(ueber.ab), anzahl: ueber.anzahl } } : {}) };
 }
 
 /**
@@ -299,13 +345,14 @@ export function jahresrendite(daten, { start, ende, auswahl = [], surfaceNr = []
  * des Messpunkts) am Messpunkt, also „bisher“. Gerechnet wird nur, wenn die Buchungen bis zum Startwert zurück
  * geladen sind (geladenSeit); sonst bleibt das letzte Ergebnis stehen (jahreAlt), solange der Startwert derselbe ist.
  * Beim laufenden Jahr steht als Probe dabei, welche Kontostände sich für den Stichtag zurückrechnen lassen.
+ * Zählen nicht alle Depots und Konten zur Gesamtrendite, kommen punkt, auswahl, surfaceNr und konten aus imUmfang.
  */
-export function jahreMitStart(daten, { start = {}, jahreAlt = {}, punkt, auswahl = [], surfaceNr = [], geladenSeit = null, konten = [], heute = null, zuordnung = {}, ertragVon = [] } = {}) {
+export function jahreMitStart(daten, { start = {}, jahreAlt = {}, punkt, auswahl = [], surfaceNr = [], geladenSeit = null, konten = [], heute = null, zuordnung = {}, ertragVon = [], uebertraege = [] } = {}) {
   const jahre = {}, jetzt = Number(String(punkt.d).slice(0, 4));
   for (const j of Object.keys(start).sort()) {
     const s = start[j], n = start[String(Number(j) + 1)];
     const ende = n ? { d: n.d, wert: n.wert } : Number(j) === jetzt ? { d: punkt.d, wert: punkt.dep + punkt.kon } : null;
-    const r = ende && (!geladenSeit || s.d >= geladenSeit) ? jahresrendite(daten, { start: s, ende, auswahl, surfaceNr, zuordnung, ertragVon }) : null;
+    const r = ende && (!geladenSeit || s.d >= geladenSeit) ? jahresrendite(daten, { start: s, ende, auswahl, surfaceNr, zuordnung, ertragVon, uebertraege }) : null;
     if (r) jahre[j] = { ...r, ...(n ? { fest: 1 } : { probe: kontenAm(daten, konten, s.d, heute) }) };
     else if (jahreAlt[j] && jahreAlt[j].von === s.d && jahreAlt[j].start === cent(s.wert)) jahre[j] = jahreAlt[j];
   }

@@ -12,6 +12,10 @@
 //         ausOhne: als Ertrag erkannt, aber nicht sicher zugeordnet (zählt wie Geld von außen)
 //   neu   1: Der Zeitraum vor diesem Punkt wird nicht gemessen (erster Punkt, andere Konten, Geldflüsse unbekannt)
 //
+// Depotüberträge trägt der Nutzer von Hand ein: [{ id, d, wert, ab }] (ab: 1 = Abgang, sonst Zugang). Wertpapiere kommen
+// dabei ohne Geldbuchung ins Depot oder verlassen es; ohne den Eintrag sähe der höhere Depotwert wie Gewinn aus. Sie
+// stehen neben den Messpunkten und zählen bei der Auswertung als Geldfluss ihres Tages (auch für ältere Punkte).
+//
 // Gerechnet wird zeitgewichtet. Zusammen: (Wert am Ende + Abflüsse) / Wert am Anfang, je Zeitraum verkettet. Je Klasse:
 // Wert je Stück am Ende gegen Wert je Stück am Anfang, gewichtet mit dem Wert am Anfang. Käufe und Verkäufe ändern nur
 // die Stückzahl und zählen deshalb nicht als Rendite.
@@ -19,6 +23,19 @@
 const tagNr = (iso) => { const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
 export const tageZwischen = (von, bis) => Math.round(tagNr(bis) - tagNr(von));
 const cent = (x) => Math.round(x * 100) / 100;
+
+/**
+ * Kennung eines Kontos oder Depots für die Auswahl, was zur Gesamtrendite zählt: die letzten vier Ziffern, ohne sie der
+ * Name. Ein Konto hat dieselbe Kennung, ob sein Kontostand vom Surface oder aus dem Bank-Hub kommt.
+ */
+export const kontoKennung = (k) => `k${k?.nr || k?.name || ""}`;
+export const depotKennung = (d) => `d${d?.nr || d?.name || ""}`;
+/** Depotüberträge nach von bis einschließlich bis, netto nach außen: Abgang positiv, Zugang negativ. */
+export function uebertragNetto(uebertraege, von, bis) {
+  let s = 0;
+  for (const x of uebertraege ?? []) if (x?.wert > 0 && x.d > von && x.d <= bis) s += x.ab ? x.wert : -x.wert;
+  return s;
+}
 
 export const VOLL_TAGE = 45;      // so lange bleibt jeder Messpunkt; von älteren der erste überhaupt und der letzte je Monat
 export const JAHRESWERT_AB = 180; // ab so vielen gemessenen Tagen wird auf ein Jahr hochgerechnet
@@ -66,13 +83,14 @@ export function fuegeEin(punkte, p) {
 /**
  * Wertet die Messpunkte aus. klasseVon(isin, kurzGespeichert) nennt die Klasse eines Papiers (kurz, wie "aktien"); so gilt
  * für die ganze Messung die heutige Zuordnung, und für verkaufte Papiere die zuletzt gespeicherte.
+ * uebertraege: Depotüberträge von Hand (siehe oben); sie zählen im Zeitraum ihres Tages als Geldfluss.
  * Ergebnis:
  *   punkte, erster (Tag des ersten Punkts), seit/bis (gemessener Zeitraum), tage (gemessene Tage), uebersprungen (Tage ohne Messung),
  *   twr (zeitgewichtet, Depots und Konten zusammen), twrProJahr (ab JAHRESWERT_AB Tagen), ertrag in €, fluss (netto nach außen),
  *   klassen: { kurz: { seit, bis, tage, kurs (nur Wert je Stück), gesamt (mit Ausschüttungen und Zinsen), proJahr, ausschuettung } },
  *   ausOhne (Erträge ohne sichere Zuordnung, nicht eingerechnet).
  */
-export function auswertung(punkte, klasseVon = (isin, kurz) => kurz) {
+export function auswertung(punkte, klasseVon = (isin, kurz) => kurz, uebertraege = []) {
   const P = punkte ?? [];
   const aus = { punkte: P.length, erster: P[0]?.d ?? null, seit: null, bis: P[P.length - 1]?.d ?? null, tage: 0, uebersprungen: 0,
     twr: null, twrProJahr: null, ertrag: null, fluss: 0, klassen: {}, ausOhne: 0 };
@@ -82,7 +100,7 @@ export function auswertung(punkte, klasseVon = (isin, kurz) => kurz) {
   const kl = (k) => { let x = K.get(k); if (!x) { x = { kurs: 1, gesamt: 1, tage: 0, seit: null, bis: null, ausschuettung: 0 }; K.set(k, x); } return x; };
   for (let i = 1; i < P.length; i++) {
     const a = P[i - 1], b = P[i], n = tageZwischen(a.d, b.d);
-    const va = (a.dep ?? 0) + (a.kon ?? 0), vb = (b.dep ?? 0) + (b.kon ?? 0), nf = b.nf ?? 0;
+    const va = (a.dep ?? 0) + (a.kon ?? 0), vb = (b.dep ?? 0) + (b.kon ?? 0), nf = (b.nf ?? 0) + uebertragNetto(uebertraege, a.d, b.d);
     if (b.neu || n <= 0 || !(va > 0) || !(vb + nf > 0)) { aus.uebersprungen += Math.max(0, n); continue; }
     faktor *= (vb + nf) / va; ertrag += vb - va + nf; aus.fluss += nf; aus.tage += n; aus.seit ??= a.d; aus.ausOhne += b.ausOhne ?? 0;
     // je Klasse: Wert je Stück am Ende gegen den Anfang, gewichtet mit dem Wert am Anfang

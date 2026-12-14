@@ -12,7 +12,7 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 2.7 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 2.8 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Banken (Konten und Depots)
@@ -89,6 +89,20 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     Regel vor und gilt überall, wo Buchungen zählen (Gesamtrendite, Messpunkte, Entnahmen). Gespeichert werden in der
     Messung nur Kennungen: die der Buchung (`zuordnung`) und ein Kürzel der Gegenseite (`ertragVon`), keine Namen und
     keine Texte.
+  - **Was zur Gesamtrendite zählt:** Startwert, heutiger Wert und Geldflüsse müssen für dieselben Depots und Konten
+    gelten. Unter der Gesamtrendite lässt sich deshalb je Depot und Konto wählen, ob es zählt (`umfang.ohne` in der
+    Messung: Kennungen aus den letzten vier Ziffern oder dem Namen; `imUmfang` in `public/lib/bankhub.js`). Geld an
+    ein eigenes Konto, das nicht mitzählt, ist dann ein Abfluss, Geld von dort ein Zufluss. Ein Depot und sein
+    Verrechnungskonto gehören zusammen; nach einer Änderung muss der Startwert zur neuen Auswahl passen. Die Auswahl
+    gilt nur für die Gesamtrendite je Jahr; Vermögen, Entnahmen und die Messung seit Beginn zählen weiter alles. Bei
+    Konten, die nur vom Surface kommen, fehlen die Buchungen; die App weist darauf hin.
+  - **Depotübertrag:** Wertpapiere, die ohne Geldbuchung ins Depot kommen oder es verlassen (etwa von einer anderen
+    Bank), sieht die App nur als höheren oder niedrigeren Depotwert. Deshalb trägt man sie dort von Hand ein: Tag,
+    Wert, Zugang oder Abgang (`uebertraege` in der Messung). Ein Übertrag zählt wie ein Geldfluss seines Tages, in der
+    Gesamtrendite seines Jahres (ausgewiesen als „darin Depotüberträge“) und in der Messung seit Beginn (dort bei
+    der Auswertung, also auch für Messpunkte, die es schon gab). Gemeint sind Überträge von oder zu Depots, die in
+    Tragweite nicht mitzählen. Neu gerechnet wird das laufende und das vorige Jahr; ältere Jahre bleiben, wie sie
+    gerechnet wurden.
   - **Rückkopplung:** „Was wäre, wenn“ bekommt ab 180 gemessenen Tagen den Fall „Renditen wie erreicht“. Unter
     Reichweite steht neben dem Betrag, der ohne Lücke möglich ist, die Entnahme, die in 9 von 10 Verläufen hält
     (größter gleichbleibender Betrag zum Leben, bei dem das Vermögen in 90 % von 1.000 Verläufen nicht aufgebraucht wird).

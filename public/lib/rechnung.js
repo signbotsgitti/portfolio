@@ -431,7 +431,7 @@ export function rechne(stand) {
   // Mit dem Bank-Hub aus den Messpunkten der App (stand.messung, siehe lib/messung.js): Kontostände, Geldflüsse und
   // Depotwerte passen dann zusammen. Ohne Bank-Hub wie bisher aus dem Verlauf, den das Surface mitliefert.
   const klasseJetzt = new Map(positionen.map((p) => [p.isin, p.klasse || KLASSEN[0]]));
-  const messung = Array.isArray(stand.messung) ? auswertung(stand.messung, (isin, kurz) => (klasseJetzt.has(isin) ? SCHLUESSEL[klasseJetzt.get(isin)] ?? kurz : kurz)) : null;
+  const messung = Array.isArray(stand.messung) ? auswertung(stand.messung, (isin, kurz) => (klasseJetzt.has(isin) ? SCHLUESSEL[klasseJetzt.get(isin)] ?? kurz : kurz), stand.messungUeber ?? []) : null;
   const verlauf = stand.verlauf ?? [];
   let twrFaktor = 1, nettoVerlauf = 0;
   for (let i = 1; i < verlauf.length; i++) {
@@ -480,6 +480,7 @@ export function rechne(stand) {
     plan, heute, jahrHeute, geburtsjahr, alter: geburt === null || monatNr(geburt) === null ? null : Math.floor((monatNr(heute) - monatNr(geburt)) / 12), ende: plan.ende, endeJahr: jahrVon(plan.ende ?? heute),
     schuldenHeute, nettoVermoegen: gesamt - schuldenHeute, inflation: plan.inflation ?? 0, ereignisse: sim.ereignisse,
     gesamt, depots, konten, weitere, klassen, renditeGewichtet, fluessig: summe(B.start), messung, jahresrenditen, startwerte: stand.messungStart ?? {},
+    umfangOhne: stand.messungUmfang ?? [], uebertraege: stand.messungUeber ?? [],
     bedarfMonat: jetzt.summe, einnahmenMonat: jetzt.einnahmen, planPortfolioMonat: Math.max(0, jetzt.summe - jetzt.einnahmen), stufen,
     festModus: B.dazu ? "dazu" : "enthalten", festAnzahl: B.fix.length,
     istPortfolioMonat, istRechnung: brutto ? "brutto" : "netto", istSeit, istBis, istMonate, abfluss, zufluss, netto, monate,

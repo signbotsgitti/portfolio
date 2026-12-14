@@ -1,8 +1,8 @@
 // Messung: Messpunkte bilden (aus Datenstand und Buchungen des Bank-Hubs), aufbewahren und auswerten. Alle Daten erfunden.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { auswertung, fuegeEin, duenne, vorgaenger, tageZwischen, VOLL_TAGE, JAHRESWERT_AB } from "../public/lib/messung.js";
-import { messpunkt, mitBankhub, hubKonten, regeln, jahresrendite, jahreMitStart, kontenAm, quelleVon, hubTage, entnahmeWege } from "../public/lib/bankhub.js";
+import { auswertung, fuegeEin, duenne, vorgaenger, tageZwischen, VOLL_TAGE, JAHRESWERT_AB, kontoKennung, depotKennung, uebertragNetto } from "../public/lib/messung.js";
+import { messpunkt, mitBankhub, hubKonten, regeln, jahresrendite, jahreMitStart, kontenAm, quelleVon, hubTage, entnahmeWege, imUmfang, jahrZuTag } from "../public/lib/bankhub.js";
 import { wirksam, mitStand, vorhersage, vorhersageFluessig } from "../public/lib/plan.js";
 import { rechne } from "../public/lib/rechnung.js";
 import { erreichteRenditen, faelle, sichereEntnahme, verlaeufe } from "../public/lib/zufall.js";
@@ -293,4 +293,63 @@ test("Zuordnung berichtigen: einzelne Buchung als Ertrag, Geldfluss oder intern;
   // die Regeln selbst
   const { art, fest } = regeln(d, { auswahl: basis.auswahl, ertragVon: [q], zuordnung: { "m-g3": "intern", "m-z1": "ertrag" } }), u = (id) => d.umsaetze.find((x) => x.id === id);
   assert.deepEqual([art(u("m-g1")), fest(u("m-g1")), art(u("m-g3")), fest(u("m-g3")), art(u("m-z1")), fest(u("m-z1")), fest(vorlage)], ["ertrag", true, "intern", false, "ertrag", true, false]);
+});
+
+test("Depotübertrag von Hand: zählt wie ein Geldfluss seines Tages, in der Gesamtrendite und in der Messung", () => {
+  // 240.000 Start, am 1. Juli kommen Wertpapiere für 90.000 ohne Geldbuchung ins Depot, Endwert 345.000: Gewinn 15.000 statt 105.000
+  const daten = { ...hubDaten(), umsaetze: [] }, start = { d: "2025-12-31", wert: 240000 }, ende = { d: "2026-12-31", wert: 345000 }, opt = { start, ende, auswahl: [ID.a] };
+  const ohne = jahresrendite(daten, opt);
+  assert.deepEqual([ohne.gewinn, ohne.zu, "ueber" in ohne], [105000, 0, false]); nahe(ohne.rendite, 105000 / 240000, "ohne Eintrag sieht der Übertrag wie Gewinn aus");
+  const zugang = { id: "u1", d: "2026-07-01", wert: 90000 };
+  let r = jahresrendite(daten, { ...opt, uebertraege: [zugang] });
+  assert.deepEqual([r.gewinn, r.zu, r.ab, r.buchungen, r.ueber], [15000, 90000, 0, 0, { zu: 90000, ab: 0, anzahl: 1 }]);
+  nahe(r.kapital, 240000 + 90000 * 183 / 365, "ab 1. Juli 90.000 mehr gebunden", 0.01); nahe(r.rendite, 15000 / r.kapital, "Rendite", 1e-9); assert.ok(Math.abs(r.rendite - 0.0526) < 0.0005, `rund 5,3 %: ${r.rendite}`);
+  // Abgang: wie ein Abfluss; zusammen mit einer Buchung; außerhalb des Zeitraums und ohne Wert zählt nichts
+  const u = { id: "m-x", konto_id: ID.a, iban: IBAN.a, buchungstag: "2026-03-01", betrag: "20000", richtung: "eingang", gegenpartei: { name: "Muster Fremd", iban: "DE00999999999999999999" }, verwendungszweck: "Überweisung" };
+  const viele = [zugang, { id: "u2", d: "2026-10-01", wert: 30000, ab: 1 }, { id: "u3", d: "2025-12-31", wert: 5000 }, { id: "u4", d: "2027-01-01", wert: 5000 }, { id: "u5", d: "2026-05-05", wert: 0 }];
+  r = jahresrendite({ ...daten, umsaetze: [u] }, { ...opt, uebertraege: viele, einzeln: true });
+  assert.deepEqual([r.zu, r.ab, r.buchungen, r.ueber], [110000, 30000, 1, { zu: 90000, ab: 30000, anzahl: 2 }]); nahe(r.gewinn, 345000 - 240000 + 30000 - 110000, "Gewinn");
+  nahe(r.kapital, 240000 + 20000 * (365 - 60) / 365 + 90000 * 183 / 365 - 30000 * 91 / 365, "jeder Fluss ab seinem Tag", 0.01);
+  assert.deepEqual(r.liste.zu.map((b) => [b.tag, b.betrag, b.ueber ?? null, b.wer]), [["2026-03-01", 20000, null, "Muster Fremd"], ["2026-07-01", 90000, "u1", "Depotübertrag"]]);
+  assert.deepEqual(r.liste.ab.map((b) => [b.tag, b.betrag, b.ueber, b.richtung]), [["2026-10-01", 30000, "u2", "ausgang"]]);
+  // Jahre mit Startwert reichen die Überträge durch; netto nach außen für die Messung
+  const j = jahreMitStart(daten, { start: { 2026: start }, punkt: { d: "2026-12-31", dep: 300000, kon: 45000 }, auswahl: [ID.a], uebertraege: [zugang] });
+  assert.deepEqual([j[2026].gewinn, j[2026].ueber.zu], [15000, 90000]);
+  assert.deepEqual([uebertragNetto(viele, "2025-12-31", "2026-12-31"), uebertragNetto(viele, "2026-07-01", "2026-12-31"), uebertragNetto(viele, "2025-01-01", "2025-12-31"), uebertragNetto(null, "2025-01-01", "2026-01-01")], [-60000, 30000, -5000, 0]);
+  // Messung: Ohne Eintrag ist der Zugang ein Kurssprung, mit Eintrag nicht (auch für Punkte, die es schon gab)
+  const p0 = punkt("2026-06-01", { [A]: [100, 50000, "aktien"] }, 20000, { neu: 1 }), p1 = punkt("2026-07-11", { [A]: [100, 51000, "aktien"], [C]: [900, 90000, "anleihen"] }, 20000);
+  nahe(auswertung([p0, p1]).twr, 161000 / 70000 - 1, "ohne Eintrag: 130 %");
+  const m = auswertung([p0, p1], undefined, [zugang]);
+  nahe(m.twr, 71000 / 70000 - 1, "mit Eintrag: nur die 1.000 € Kursgewinn"); assert.deepEqual([m.ertrag, m.fluss], [1000, -90000]); nahe(m.klassen.aktien.kurs, 0.02, "die Klasse bleibt, wie sie war");
+  nahe(auswertung([p0, p1], undefined, [{ ...zugang, d: "2026-07-12" }]).twr, 161000 / 70000 - 1, "ein Übertrag nach dem Punkt zählt erst im nächsten Zeitraum");
+  // in der Rechnung
+  const r2 = rechne({ ...muster(), messung: [p0, p1], messungUeber: [zugang], messungUmfang: ["k…0003"] });
+  nahe(r2.twr, 71000 / 70000 - 1, "rechne reicht die Überträge durch"); assert.deepEqual([r2.uebertraege, r2.umfangOhne], [[zugang], ["k…0003"]]); assert.deepEqual([rechne(muster()).uebertraege, rechne(muster()).umfangOhne], [[], []]);
+  // das Jahr, in das ein Tag fällt
+  const st = { 2025: { d: "2024-12-31", wert: 1 }, 2026: { d: "2025-12-30", wert: 1 } };
+  assert.deepEqual([jahrZuTag(st, "2025-06-01"), jahrZuTag(st, "2025-12-30"), jahrZuTag(st, "2025-12-31"), jahrZuTag(st, "2027-03-01"), jahrZuTag(st, "2024-12-31"), jahrZuTag({}, "2026-01-01"), jahrZuTag(undefined, "2026-01-01")], ["2025", "2025", "2026", "2026", null, null, null]);
+});
+
+test("Umfang der Gesamtrendite: ausgenommene Depots und Konten zählen weder im Wert noch bei den Geldflüssen", () => {
+  const d = hubDaten(), auswahl = [ID.a, ID.b, ID.c], st = wirksam(mitBankhub(muster(), hubKonten(d), auswahl), muster().plan), heute = "2026-12-08";
+  assert.deepEqual([kontoKennung({ nr: "…0001", name: "Giro" }), kontoKennung({ nr: "", name: "Bar" }), kontoKennung({ name: "Bar" }), depotKennung({ nr: "…0004", name: "Depot" }), depotKennung({ name: "Depot" })], ["k…0001", "kBar", "kBar", "d…0004", "dDepot"]);
+  assert.deepEqual(st.konten.map((k) => [k.nr, !!k.hubId, !!k.imHub]), [["…0001", true, true], ["…0002", true, true], ["…0003", false, true]], "imHub auch, wenn der Kontostand vom Surface der neuere ist");
+  assert.equal("imHub" in mitBankhub(muster(), hubKonten(d).filter((k) => k.id !== ID.c), [ID.a]).konten.find((k) => k.nr === "…0003"), false, "ohne Gegenstück im Hub kein imHub");
+  // ohne Auswahl: alles zählt, der Wert ist der des Messpunkts
+  const p = messpunkt(st, d, { auswahl, heute });
+  let u = imUmfang(st, d, { auswahl, surfaceNr: ["…0055"], heute });
+  assert.deepEqual([u.punkt, u.auswahl, u.surfaceNr, u.konten.length], [{ d: p.d, dep: p.dep, kon: p.kon }, auswahl, ["…0055"], 3]);
+  // Tagesgeld …0002 und das Depot …0005 ausgenommen
+  const depot5 = st.depots.find((x) => x.nr === "…0005").positionen.reduce((s, x) => s + x.wert, 0), tg = st.konten.find((k) => k.nr === "…0002");
+  u = imUmfang(st, d, { auswahl, surfaceNr: ["…0055"], ohne: ["k…0002", "d…0005", "kgibt es nicht"], heute });
+  assert.deepEqual([u.auswahl, u.surfaceNr, u.konten.map((k) => k.nr)], [[ID.a, ID.c], ["…0055"], ["…0001", "…0003"]]);
+  nahe(p.dep - u.punkt.dep, depot5, "Depot zählt nicht mehr", 0.005); nahe(p.kon - u.punkt.kon, tg.saldo, "Tagesgeld zählt nicht mehr (keine Buchung nach dem Tag der Bankdaten)", 0.005);
+  assert.deepEqual(imUmfang(st, d, { auswahl, surfaceNr: ["…0055"], ohne: ["k…0055"], heute }).surfaceNr, [], "ein ausgenommenes Konto nur vom Surface: Geld dorthin verlässt den Umfang");
+  // Geldflüsse: Die Umbuchung von 5.000 € aufs Tagesgeld ist jetzt ein Abfluss, die 12.000 € vom Tagesgeld zählen nicht mehr
+  const start = { 2026: { d: "2025-12-30", wert: 310000 } }, basis = { start, geladenSeit: "2025-12-01", heute: "2026-12-07" };
+  const voll = imUmfang(st, d, { auswahl, surfaceNr: ["…0055"], heute: "2026-12-07" }), teil = imUmfang(st, d, { auswahl, surfaceNr: ["…0055"], ohne: ["k…0002"], heute: "2026-12-07" });
+  const jv = jahreMitStart(d, { ...basis, ...voll })[2026], jt = jahreMitStart(d, { ...basis, ...teil })[2026];
+  nahe(jv.ab, 48589.9, "alle Konten: wie die Prüfung der Entnahmen", 0.005); nahe(jt.ab, 48589.9 + 5000 - 12000, "ohne Tagesgeld", 0.005);
+  nahe(jv.ende - jt.ende, tg.saldo, "Endwert ohne das Tagesgeld", 0.005); assert.deepEqual(jt.probe.map((k) => k.nr), ["…0001"], "Probe nur für Konten im Umfang");
+  nahe(jt.gewinn, jt.ende - 310000 + jt.ab, "Gewinn im Umfang", 0.005);
 });
