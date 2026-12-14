@@ -1,8 +1,8 @@
 // Service Worker: Die App-Hülle bleibt offline verfügbar. Den letzten (verschlüsselten) Datenstand hält die App
 // selbst im Gerätespeicher; Anfragen an die Datenbank werden nie zwischengespeichert.
-const VERSION = "portfolio-v2.2.0";
+const VERSION = "portfolio-v2.3.0";
 const BASE = self.registration.scope; // z. B. https://user.github.io/portfolio/
-const SHELL = ["", "index.html", "app.js", "styles.css", "config.js", "ansichten.js", "einstellungen.js", "rechner.js", "lib/crypto.js", "lib/stand.js", "lib/rechnung.js", "lib/plan.js", "lib/vertrag.js", "lib/zufall.js", "lib/bankhub.js", "lib/optimierung.js", "manifest.webmanifest",
+const SHELL = ["", "index.html", "app.js", "styles.css", "config.js", "ansichten.js", "einstellungen.js", "rechner.js", "lib/crypto.js", "lib/stand.js", "lib/rechnung.js", "lib/plan.js", "lib/vertrag.js", "lib/zufall.js", "lib/bankhub.js", "lib/zustand.js", "lib/optimierung.js", "manifest.webmanifest",
   "fonts/newsreader-latin-400-normal.woff2", "fonts/newsreader-latin-500-normal.woff2",
   "fonts/instrument-sans-latin-400-normal.woff2", "fonts/instrument-sans-latin-500-normal.woff2", "fonts/instrument-sans-latin-600-normal.woff2",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"].map((p) => new URL(p, BASE).href);

@@ -3,13 +3,14 @@
 // „plan“ (Einstellungen, schreibt die App). Lesbar wird beides erst hier auf dem Gerät.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encrypt, decrypt, toB64, fromB64, KENNWORT_LEN } from "./lib/crypto.js";
-import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, eur, fehlbetrag, monatJahr as monatText } from "./lib/stand.js";
+import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, eur, fehlbetrag, monatJahr as monatText, tageZwischen } from "./lib/stand.js";
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
+import { themenZustand } from "./lib/zustand.js";
 import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege } from "./lib/bankhub.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.2.0";
+const VERSION = "2.3.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -273,7 +274,8 @@ function aktualisiereAktion() {
   if (!unten || !S.form) { passeUntenAn(); return; }
   zeigeAbhaengiges($("#app"));
   const wirkung = $("[data-wirkung]", unten), sp = $('[data-akt="speichern"]', unten), vw = $('[data-akt="verwerfen"]', unten);
-  const { plan, fehler } = planAusForm(S.form, planTag(), basisPlan());
+  const { plan, fehler, themen } = planAusForm(S.form, planTag(), basisPlan());
+  zeigeZustand(unten, plan, themen);
   const dirty = fehler.length > 0 || !gleich(plan, basisPlan()) || S.form.startNeu === "ja";
   vw.disabled = !dirty; sp.disabled = (!dirty && !S.planAlt) || fehler.length > 0; // ein umgerechneter Plan lässt sich auch unverändert speichern
   wirkung.classList.toggle("fehler", fehler.length > 0);
@@ -286,6 +288,17 @@ function aktualisiereAktion() {
   const uebersicht = $("[data-ziel-uebersicht]");
   if (uebersicht) uebersicht.innerHTML = htmlZielUebersicht(r);
   passeUntenAn();
+}
+/** Punkte auf den Kacheln: grün „in Ordnung“, orange „bitte prüfen“, ohne Punkt bei leeren Themen (lib/zustand.js). */
+function zeigeZustand(unten, plan, themen) {
+  const bankTag = String(S.stand?.bankdaten ?? S.stand?.erstellt ?? "").slice(0, 10);
+  const z = themenZustand({ plan, fehlerThemen: themen, jetzt: planTag().slice(0, 7), heute: heute(), standDa: Boolean(S.stand),
+    tageAlt: bankTag ? tageZwischen(bankTag, heute()) : 0, veraltetAb: VERALTET_AB_TAGEN, hub: S.hub });
+  for (const k of unten.querySelectorAll('[data-akt="thema"]')) {
+    const zustand = z[k.dataset.thema] ?? null, name = (THEMEN.find((t) => t.id === k.dataset.thema)?.name ?? "").replace(/\u00ad/g, "");
+    if (zustand) { k.dataset.status = zustand; k.setAttribute("aria-label", `${name}, ${zustand === "ok" ? "in Ordnung" : "bitte prüfen"}`); }
+    else { delete k.dataset.status; k.removeAttribute("aria-label"); }
+  }
 }
 /** Der untere Teil steht fest über der Seite; die Seite hält unten so viel Platz frei, wie er hoch ist. */
 function passeUntenAn() {
