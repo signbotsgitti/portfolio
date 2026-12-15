@@ -5,6 +5,8 @@ import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { kurseHandler } from "../supabase/functions/_shared/kurse.js";
+import { kursquelle } from "./dev-kursquelle.mjs";
 
 const PORT = Number(process.argv[2] ?? 8790);
 const ROOT = new URL("../public/", import.meta.url).pathname;
@@ -27,6 +29,17 @@ async function rpc(fn, params) {
   }
 }
 
+// Ersatz für die Edge Function „pf-kurse“: dieselbe Logik mit einer nachgestellten Kursquelle (scripts/dev-kursquelle.mjs).
+// DEV_KURSE=an: Schlüssel hinterlegt; DEV_KURSE=<Zahl>: ebenso, nach so vielen Abrufen ist das Kontingent der Quelle
+// erschöpft; DEV_KURSE=abgelehnt: die Quelle lehnt den Schlüssel ab; DEV_KURSE=404: die Funktion gibt es nicht.
+// Ohne Angabe: Funktion da, aber noch kein Schlüssel hinterlegt.
+const KURSE = process.env.DEV_KURSE || "ohne";
+const kurse = KURSE !== "404" ? kurseHandler({
+  pruefeToken: async (token) => { await db.query("select public.pf_check($1)", [token]); },
+  quelle: "alphavantage", schluessel: { alphavantage: KURSE === "ohne" ? "" : "dev" }, pause: 0, limit: Number(process.env.DEV_KURSE_LIMIT) || undefined,
+  fetch: kursquelle({ kontingent: /^\d+$/.test(KURSE) ? Number(KURSE) : Infinity, abgelehnt: KURSE === "abgelehnt", log: (t) => console.log(`KURSQUELLE ${t}`) }),
+}) : null;
+
 createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const send = (status, body, type = "application/json") => { res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
@@ -35,6 +48,13 @@ createServer(async (req, res) => {
     const [status, body] = await rpc(url.pathname.slice("/rest/v1/rpc/".length), raw ? JSON.parse(raw) : {});
     console.log(`${req.method} ${url.pathname} ${status}`);
     return send(status, JSON.stringify(body));
+  }
+  if (url.pathname === "/functions/v1/pf-kurse") {
+    if (!kurse) return send(404, "not found", "text/plain");
+    let raw = ""; for await (const c of req) raw += c;
+    const antwort = await kurse(new Request(`http://localhost${url.pathname}`, { method: req.method, ...(req.method === "POST" ? { body: raw } : {}) }));
+    console.log(`${req.method} ${url.pathname} ${antwort.status} ${(() => { try { return JSON.parse(raw).aktion; } catch { return ""; } })()}`);
+    return send(antwort.status, await antwort.text());
   }
   // Ersatz für das Modul des Bank-Hubs (liegt im Betrieb unter …github.io/bankhub/): DEV_BANKHUB=<Datei> liefert sie,
   // DEV_BANKHUB=404 spielt einen nicht erreichbaren Hub; ohne Angabe ist der Hub „noch nicht eingerichtet“.

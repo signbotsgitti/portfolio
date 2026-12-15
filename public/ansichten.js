@@ -336,6 +336,40 @@ export function htmlJahrBuchungen(x) {
     + `<p class="klein">${datum(x.von)} bis ${datum(x.bis)}, nach Buchungstag. „Ist Ertrag“: Zins, Dividende oder Ausschüttung, zählt als Gewinn. „Zählt nicht“: Das Geld bleibt im gemessenen Vermögen, etwa bei einem Wertpapiergeschäft oder einem Übertrag zwischen eigenen Konten. Die Zuordnung gilt sofort, auch für die Entnahmen, und wird ohne Namen und Texte gespeichert. Nicht aufgeführt sind Überweisungen zwischen den mitzählenden Konten und erkannte Wertpapiergeschäfte.</p>`;
 }
 
+/** Nach einem Kauf oder Verkauf stimmen die Stückzahlen erst nach dem nächsten Abgleich vom Surface (wertpapierSeit in lib/bankhub.js). */
+function htmlDepotHinweis(stand) {
+  const h = stand.depotHinweis;
+  if (!h?.anzahl) return "";
+  return `<p class="klein achtung" data-depot-hinweis>Seit dem Bestand vom ${datum(h.seit)} ${h.anzahl === 1 ? "gab es eine Wertpapierbuchung" : `gab es ${h.anzahl} Wertpapierbuchungen`}${h.letzter ? ` (zuletzt am ${datum(h.letzter)})` : ""}. Stückzahlen und Depotwerte stimmen erst nach dem nächsten Abgleich auf dem Surface wieder.</p>`;
+}
+/**
+ * Kurse der App: Zwischen zwei Abgleichen vom Surface rechnet sie die Depotwerte mit Tagesschlusskursen fort (lib/kurse.js).
+ * Die Klappe zeigt je Wertpapier, ob ein Kurs kam und von welchem Tag; ohne Kurs bleibt der Wert der Bank.
+ */
+function htmlKurse(stand) {
+  const info = stand.kursInfo, lage = stand.kursLage ?? {};
+  if (!info) return "";
+  const pfeil = icon("i-weiter").replace("<svg", '<svg class="pfeil"');
+  if (!info.bereit) return `<details class="klappe leise" data-kurse="aus"><summary>${pfeil}<span class="name">Kurse: Quelle noch nicht eingerichtet</span></summary>
+      <p class="klein">Die Depotwerte kommen unverändert vom Surface. Damit die App sie zwischen zwei Abgleichen selbst fortrechnet, fehlt der Schlüssel der Kursquelle (${esc(info.name)}) in Supabase.</p></details>`;
+  const titel = new Map();
+  for (const d of stand.depots ?? []) for (const p of d.positionen ?? []) if (p.isin && !titel.has(p.isin)) titel.set(p.isin, p.name);
+  const kurz = (t) => datum(t).slice(0, 6), preis = (x) => x.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const WAS = {
+    kurs: (l) => [l.s, kurz(l.tag)], bank: (l) => [`${l.s} · Bestand der Bank ist aktueller`, "Bank"], offen: (l) => [l.fehler ? `Antwort der Quelle nicht lesbar: ${l.fehler}` : "noch nicht abgerufen", "–"],
+    ohneSymbol: () => ["kein Symbol bei der Quelle", "Bank"], ohneBezug: (l) => [`${l.s} · Bestand älter als die Kurse`, "Bank"], ohneFx: (l) => [`${l.s} · Wechselkurs fehlt`, "Bank"],
+    weichtAb: (l) => [`${l.s} · Kurs der Quelle passt nicht zur Bank (${preis(l.quelle)} statt ${preis(l.bank)} am ${kurz(l.tag)})`, "Bank"],
+  };
+  const zeilen = [...titel].map(([isin, name]) => { const l = lage[isin] ?? { art: "offen" }, [unter, rechts] = (WAS[l.art] ?? WAS.offen)(l);
+    return `<tr data-art="${esc(l.art)}"><td>${esc(name)}<span class="unter">${esc(unter)}</span></td><td class="r">${esc(rechts)}</td></tr>`; }).join("");
+  const mit = [...titel.keys()].filter((i) => lage[i]?.art === "kurs").length;
+  const kopf = stand.kursTag ? `Kurse vom ${datum(stand.kursTag)}: ${mit} von ${titel.size} Wertpapieren` : info.laeuft ? "Kurse werden geholt" : "Kurse: noch keine";
+  return `<details class="klappe leise" data-kurse="an"><summary>${pfeil}<span class="name">${kopf}${info.laeuft && stand.kursTag ? " · weitere kommen" : ""}</span></summary>
+      <p class="klein">Zwischen zwei Abgleichen vom Surface rechnet die App die Depotwerte mit Tagesschlusskursen fort (Quelle: ${esc(info.name)}). Stückzahlen kommen vom Surface; ohne Kurs bleibt der Wert der Bank.${info.aus ? " Die Abrufe der Quelle sind für heute aufgebraucht." : ""}</p>
+      ${info.fehler ? `<p class="klein achtung" data-kurs-fehler>${esc(info.fehler)}</p>` : ""}
+      <table class="tab eng"><thead><tr><th>Wertpapier</th><th class="r">Kurs</th></tr></thead><tbody>${zeilen}</tbody></table></details>`;
+}
+
 export function htmlVermoegen(stand) {
   const r = ergebnis(stand), plan = r.plan;
   const klassen = klassenVon(r);
@@ -343,6 +377,13 @@ export function htmlVermoegen(stand) {
       ${balken1(`k ${kl(k.name)}`, k.anteil)}</li>`).join("");
 
   const gv = r.wertMitEinstand - r.einstand;
+  // Bestand der Bank und, wenn die App fortgerechnet hat, der Tag der Kurse (lib/kurse.js)
+  const bestandZeile = (ps) => {
+    const mit = ps.filter((p) => p.bankDatum);
+    if (!mit.length) return ps[0]?.datum ? `<p class="klein">Bestand vom ${datum(ps[0].datum)}</p>` : "";
+    const kursTag = mit.map((p) => p.datum).sort().pop(), rest = ps.length - mit.length;
+    return `<p class="klein" data-bestand>Bestand vom ${datum(mit[0].bankDatum)}, bewertet mit Kursen vom ${datum(kursTag)}${rest ? ` (${rest === 1 ? "eine Position" : `${rest} Positionen`} zum Kurs der Bank)` : ""}</p>`;
+  };
   const depots = (stand.depots ?? []).map((d) => {
     const ps = d.positionen ?? [];
     const wert = ps.reduce((s, p) => s + p.wert, 0);
@@ -357,7 +398,7 @@ export function htmlVermoegen(stand) {
     return `<details class="klappe"><summary>${icon("i-weiter").replace("<svg", '<svg class="pfeil"')}<span class="name">${esc(d.name)}</span>
         <span class="wert">${eur(wert)}${ein > 0 ? `<span class="unter ${vz(wE - ein)}">${prozentVz((wE - ein) / ein)}</span>` : ""}</span></summary>
       <table class="tab"><thead><tr><th>Wertpapier</th><th class="r">Wert in €</th><th class="r">seit Kauf</th></tr></thead><tbody>${zeilen}</tbody></table>
-      ${ps[0]?.datum ? `<p class="klein">Bestand vom ${datum(ps[0].datum)}</p>` : ""}</details>`;
+      ${bestandZeile(ps)}</details>`;
   }).join("");
 
   const jeTitel = new Map();
@@ -381,7 +422,7 @@ export function htmlVermoegen(stand) {
 
   let entwicklung;
   const m = r.messung;
-  if (!r.hatVerlauf) entwicklung = `<p class="satz">${m?.erster ? `Erster Messpunkt vom ${datum(m.erster)}. ` : "Erster Messpunkt. "}Die Wertentwicklung entsteht ab dem nächsten Lauf des Programms auf dem Surface.</p>`;
+  if (!r.hatVerlauf) entwicklung = `<p class="satz">${m?.erster ? `Erster Messpunkt vom ${datum(m.erster)}. ` : "Erster Messpunkt. "}Die Wertentwicklung entsteht ${stand.kursTag ? "mit den Kursen des nächsten Tages" : "ab dem nächsten Lauf des Programms auf dem Surface"}.</p>`;
   else entwicklung = `<p class="satz">Depots und Konten, ${datum(r.verlaufSeit)} bis ${m ? datum(m.bis) : "heute"} (${r.verlaufTage} Tage)${m ? ", gemessen aus Depotwerten, Kontoständen und den Geldflüssen im Bank-Hub" : ""}.</p>
       <div class="trio"><div><p class="was">zeitgewichtet</p><p class="wie ${vz(r.twr)}">${prozentVz(r.twr)}</p></div>
       ${r.twrProJahr !== null ? `<div><p class="was">pro Jahr</p><p class="wie ${vz(r.twrProJahr)}">${prozentVz(r.twrProJahr)}</p></div>` : ""}
@@ -396,7 +437,9 @@ export function htmlVermoegen(stand) {
     <section class="feld"><header><h2>Zusammensetzung</h2></header><ul class="balkenliste">${zus}</ul></section>
     <section class="feld"><header><h2>Depots</h2><span class="rechts">${eur(r.depots)}</span></header>
       ${r.einstand > 0 ? `<p class="kern ${vz(gv)}">${prozentVz(gv / r.einstand)}</p><p class="satz">seit Kauf, das sind ${eur(gv)} auf ${eur(r.einstand)} Einstand.</p>` : ""}
+      ${htmlDepotHinweis(stand)}
       <div class="depots">${depots}</div>
+      ${htmlKurse(stand)}
       ${top ? `<h3>Größte Positionen</h3><ul class="balkenliste klein">${top}</ul>` : ""}</section>
     <section class="feld"><header><h2>Konten</h2><span class="rechts">${eur(r.konten)}</span></header><ul class="liste">${konten}</ul></section>
     ${werte ? `<section class="feld"><header><h2>Immobilien und weitere Werte</h2><span class="rechts">${eur(r.weitere)}</span></header><ul class="liste mit-farbe">${werte}</ul></section>` : ""}

@@ -269,6 +269,21 @@ export function imUmfang(stand, daten, { auswahl = [], surfaceNr = [], ohne = []
   return { auswahl: auswahl.filter((id) => !aus.has(hubKennung.get(id))), surfaceNr: surfaceNr.filter((nr) => !aus.has(kontoKennung({ nr }))), konten, punkt: { d, dep: cent(dep), kon: cent(kon) } };
 }
 
+/**
+ * Wertpapiergeschäfte auf den gewählten Konten nach dem Tag seit (dem Tag des Depotbestands vom Surface). Zwischen zwei
+ * Abgleichen rechnet die App die Depots mit Kursen fort, kennt aber nur die Stückzahlen vom letzten Abgleich: Nach einem
+ * Kauf oder Verkauf stimmen sie erst nach dem nächsten Abgleich wieder. Ergebnis: { seit, anzahl, letzter }.
+ */
+export function wertpapierSeit(daten, { auswahl = [], surfaceNr = [], seit, zuordnung = {}, ertragVon = [] } = {}) {
+  const gewaehlt = new Set(auswahl), { art } = regeln(daten, { auswahl, surfaceNr, ausgenommen: [], zuordnung, ertragVon });
+  let anzahl = 0, letzter = null;
+  for (const u of daten?.umsaetze ?? []) {
+    if (!gewaehlt.has(u.konto_id) || !(u.buchungstag > seit) || art(u) !== "wertpapier") continue;
+    anzahl++; if (!letzter || u.buchungstag > letzter) letzter = u.buchungstag;
+  }
+  return { seit, anzahl, letzter };
+}
+
 /** Das Jahr mit Startwert, in dessen Zeitraum der Tag d fällt (nach seinem Stichtag, bis zum Stichtag des Folgejahrs); sonst null. */
 export function jahrZuTag(start, d) {
   let treffer = null;

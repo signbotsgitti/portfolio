@@ -12,7 +12,7 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
 - **Hosting:** GitHub Pages aus dem Repository (Workflow: Tests, dann Deployment)
 - **Daten:** Supabase Postgres, mitgenutzt vom Projekt der Hausputz-App. Zugriff nur über `pf_*`-Funktionen
   (security definer); die Tabellen haben Row Level Security ohne Policies
-- **Stand:** Fassung 2.8 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
+- **Stand:** Fassung 2.9 (auf dem Layout von 2.0) – vier Abteilungen (Überblick, Vermögen, Entnahmen, Plan); die App rechnet selbst, und der
   Plan wird in der App gepflegt. Gerechnet wird durchgehend in **Monat und Jahr** (das Alter steht nur als Hilfe daneben).
   - **Eingabe in zehn Themen:** Haushalt (Personen mit Geburtsmonat, Ende der Rechnung, Projektbeginn, Gerät),
     Einkünfte, Ausgaben, Versicherungen („nur Beitrag“ oder „mit Auszahlung“, je mit Person), Immobilien, Renten, Banken (Konten und Depots)
@@ -89,6 +89,18 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     Regel vor und gilt überall, wo Buchungen zählen (Gesamtrendite, Messpunkte, Entnahmen). Gespeichert werden in der
     Messung nur Kennungen: die der Buchung (`zuordnung`) und ein Kürzel der Gegenseite (`ertragVon`), keine Namen und
     keine Texte.
+  - **Depots selbst bewerten:** Zwischen zwei Abgleichen vom Surface rechnet die App die Depotwerte mit
+    Tagesschlusskursen fort (`public/lib/kurse.js`): Wert der Bank × Kurs heute ÷ Kurs am Tag des Bestands, beide von
+    derselben Quelle und in Euro. Der Wert der Bank bleibt der Anker; als Probe muss der Kurs der Quelle am Tag des
+    Bestands auf 5 % zum Kurs der Bank passen, sonst bleibt die Position beim Wert der Bank (ebenso alles ohne Symbol,
+    etwa Anleihen). Die Kurse holt die Edge Function `pf-kurse` (`supabase/functions/`, Logik in `_shared/kurse.js`):
+    ISIN → Symbol über OpenFIGI, Schlusskurse bei einer Quelle mit Schlüssel, Wechselkurse der EZB für Symbole in
+    fremder Währung. Der Schlüssel liegt nur als Secret in Supabase; Symbole und Kurse liegen verschlüsselt im Fach
+    `kurse`. Geholt wird beim Öffnen im Hintergrund, je Wertpapier höchstens einmal am Tag und nie mehr, als die Quelle
+    erlaubt. Der Tag des Datenstands rückt auf den Tag der Kurse vor (Kopfzeile „Kurse vom …“); je Depot steht der
+    Tag des Bestands dabei, unter „Depots“ die Lage je Wertpapier. Käufe und Verkäufe kennt die App erst nach dem
+    nächsten Abgleich: Meldet ein gewähltes Konto eine Wertpapierbuchung nach dem Tag des Bestands, weist sie darauf
+    hin. Depotüberträge und Kapitalmaßnahmen ohne Geldbuchung erkennt sie nicht.
   - **Was zur Gesamtrendite zählt:** Startwert, heutiger Wert und Geldflüsse müssen für dieselben Depots und Konten
     gelten. Unter der Gesamtrendite lässt sich deshalb je Depot und Konto wählen, ob es zählt (`umfang.ohne` in der
     Messung: Kennungen aus den letzten vier Ziffern oder dem Namen; `imUmfang` in `public/lib/bankhub.js`). Geld an
@@ -131,6 +143,30 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     `public/lib/rechnung.js`). Im Fach `plan` liegt neben dem Plan ein Abbild in der alten Form für das Programm auf
     dem Rechner.
 
+## Kursquellen
+
+Die Quelle ist austauschbar: Secret `KURSE_QUELLE` (`alphavantage`, Vorgabe, oder `eodhd`), dazu der Schlüssel als
+`ALPHAVANTAGE_KEY` oder `EODHD_KEY`; wahlweise `KURSE_TAGESLIMIT`, `KURSE_PAUSE` (Sekunden zwischen zwei Abrufen) und
+`OPENFIGI_KEY`. Eine weitere Quelle braucht einen Eintrag in `QUELLEN` (`supabase/functions/_shared/kurse.js`).
+
+Rundumblick vom 15.12.2026 (Preise und Grenzen laut Anbieter oder Berichten, vor einer Entscheidung neu prüfen):
+
+| Quelle | Kosten | Einschätzung |
+|---|---|---|
+| Alpha Vantage | frei: 25 Abrufe am Tag; bezahlt ab rund 50 $/Monat | eingebaut, Start. Xetra-Symbole enden auf `.DEX` |
+| EODHD | frei: 20 Abrufe am Tag; 19,99 $/Monat für Tagesschlusskurse weltweit | eingebaut, als bezahlte Quelle vorgesehen |
+| Marketstack | frei: 100 Abrufe im Monat; 9,99 $/Monat für 10.000 | günstigste bezahlte Quelle, nicht eingebaut |
+| Leeway (Berlin) | kostenloser Zugang, Xetra und Frankfurt im Angebot | Kandidat, nicht geprüft |
+| Eulerpool | kostenloser Zugang, Suche per ISIN; Kontingent uneinheitlich angegeben | Kandidat, nicht geprüft |
+| Twelve Data, Financial Modeling Prep | frei nur US-Märkte | für deutsche Börsenplätze erst in teuren Tarifen |
+| Yahoo Finance | keine offizielle Schnittstelle | Bedingungen schränken automatisches Abrufen ein, Sperren gerade bei Cloud-Servern |
+| Tradegate | frei abrufbar | Nutzungsbedingungen untersagen Abrufe durch Programme |
+| Onvista, ING (inoffiziell) | frei | fallen aus oder ändern sich ohne Ankündigung |
+| Google Tabellen (GOOGLEFINANCE) | frei | Umweg über eine veröffentlichte Tabelle, Abdeckung europäischer ETFs unsicher |
+
+Anleihen deckt keine der kostenlosen Quellen ab; sie bleiben beim Wert der Bank. Die exakten Werte der Bank liefert
+nur der Abgleich auf dem Surface.
+
 ## Sicherheit
 
 | Was | Wo | Schutz |
@@ -149,6 +185,11 @@ verschlüsselt: die Tagessummen der Entnahmen (Tag, Abfluss, Zufluss) auf dem Ge
 der Konten, der Geldflüsse und der Erträge je ISIN. Im Plan stehen nur die Kennungen der gewählten Hub-Konten
 (Hashwerte der Bank), der festgelegte Weg und die Kennungen markierter Buchungen.
 
+Für die Kurse schickt die App ISIN und Symbol der gehaltenen Wertpapiere an die Funktion `pf-kurse`; von dort gehen sie
+an OpenFIGI und die Kursquelle (Absender ist Supabase, ohne Bezug zur Person). Stückzahlen, Werte und Konten gehen nie
+hinaus. Die Funktion legt nichts ab und prüft bei jedem Aufruf das Token des Kennworts; der Schlüssel der Kursquelle
+liegt nur als Secret in Supabase.
+
 Im Repository stehen nur Projekt-URL und öffentlicher Schlüssel von Supabase (`public/config.js`). Die Testdaten des
 Bank-Hubs (`test/_bankhub-muster.mjs`) sind erfunden.
 
@@ -164,6 +205,10 @@ derselben Adresse trauen müssen; eine eigene Subdomain trennt das vollständig.
    ersten Datenstand hoch und zeigt Adresse und Kennwort an.
 3. **iPhone:** Adresse in Safari öffnen → Teilen → „Zum Home-Bildschirm“. Die App vom Home-Bildschirm starten und dort
    das Kennwort eingeben (Safari und die installierte App merken es sich getrennt).
+4. **Kurse (wahlweise):** Edge Function `pf-kurse` einspielen (`supabase functions deploy pf-kurse --no-verify-jwt`
+   mit `supabase/functions/`), bei der Kursquelle einen Schlüssel anlegen und in Supabase unter Edge Functions →
+   Secrets als `ALPHAVANTAGE_KEY` hinterlegen (siehe „Kursquellen“). Ohne Schlüssel bleibt es beim Datenstand vom
+   Surface; die App zeigt das unter Vermögen → Depots an.
 
 Wird das komplette Schema der Hausputz-App erneut ausgeführt, entzieht es allen Funktionen die Ausführungsrechte.
 Danach Schritt 1 wiederholen; die App meldet das als „Die Datenbank kennt die App noch nicht“.

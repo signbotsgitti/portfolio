@@ -8,11 +8,12 @@ import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, entnahmenJahr, eur, feh
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent, leseTag, leseZahl } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlJahrBuchungen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { themenZustand } from "./lib/zustand.js";
-import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage, messpunkt, jahreMitStart, jahresrendite, imUmfang, jahrZuTag } from "./lib/bankhub.js";
+import { MODUL as HUB_MODUL, hubKonten, zuordnen, vorschlag, auswahlVon, mitBankhub, entnahmeWege, hubTage, messpunkt, jahreMitStart, jahresrendite, imUmfang, jahrZuTag, wertpapierSeit } from "./lib/bankhub.js";
+import { mitKursen, faellig, frei, zaehle, mitSymbolen, mitFx, mitAntwort, passend, symbol } from "./lib/kurse.js";
 import { vorgaenger, fuegeEin } from "./lib/messung.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.8.0";
+const VERSION = "2.9.0";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -31,6 +32,7 @@ const S = {
   stand: null, rev: 0, updatedAt: null,   // Bankdaten vom Surface
   hub: null,                              // Konten aus dem Bank-Hub: { eingerichtet, konten, stand, fehler } (ohne IBANs, nur im Speicher)
   hubTage: null,                          // Tagessummen der Entnahmen aus dem Bank-Hub, zuletzt gerechnet (auf dem Gerät verschlüsselt abgelegt)
+  kurse: null, kurseRev: 0, kursLage: null, // Kurse der App (Fach „kurse“, siehe lib/kurse.js); kursLage: { bereit, name, limit, pause, laeuft } aus der Kursfunktion
   messung: null, messRev: 0,              // Messung (Fach „messung“): { v: 1, punkte: [...], start: { Jahr: { d, wert } }, jahre: { Jahr: Ergebnis },
                                           //   umfang: { ohne: [Kennung] }, uebertraege: [{ id, d, wert, ab }], zuordnung, ertragVon }
   plan: null, planRev: 0,                 // Einstellungen der App (null: noch keine, dann gilt der Plan im Stand)
@@ -115,9 +117,19 @@ function regelwerk() { return { zuordnung: S.messung?.zuordnung ?? {}, ertragVon
  */
 function mitHub(plan) {
   if (!S.stand || pruefe(S.stand)) return S.stand;
-  const st = mitBankhub(S.stand, S.hub?.konten, hubAuswahl(plan)), ht = hubTageFuer(plan);
+  // Depots zwischen zwei Abgleichen vom Surface mit den Kursen der App fortgerechnet (lib/kurse.js)
+  const basis = { ...(S.kurse ? mitKursen(S.stand, S.kurse).stand : S.stand), kursInfo: S.kursLage ? { ...S.kursLage, aus: S.kurse?.aus === heute() } : null, depotHinweis: depotHinweis(plan) };
+  const st = mitBankhub(basis, S.hub?.konten, hubAuswahl(plan)), ht = hubTageFuer(plan);
   return ht ? { ...st, tage: ht.tage, zaehlung: ht.zaehlung, tageBis: ht.bis, messung: S.messung?.punkte ?? [], messungStart: S.messung?.start ?? {}, messungJahre: S.messung?.jahre ?? {},
     messungUmfang: S.messung?.umfang?.ohne ?? [], messungUeber: S.messung?.uebertraege ?? [] } : st;
+}
+/** Wertpapierbuchungen seit dem ältesten Depotbestand vom Surface: Dann stimmen die Stückzahlen erst nach dem nächsten Abgleich. */
+function depotHinweis(plan) {
+  if (!hubDaten || !S.stand?.depots) return null;
+  const tage = S.stand.depots.flatMap((d) => (d.positionen ?? []).map((p) => String(p.datum ?? S.stand.heute).slice(0, 10))).sort(), auswahl = hubAuswahl(plan);
+  if (!tage.length || !auswahl.length) return null;
+  const w = wertpapierSeit(hubDaten, { auswahl, surfaceNr: surfaceNr(), seit: tage[0], ...regelwerk() });
+  return w.anzahl ? w : null;
 }
 function setzeWirk() {
   S.wirk = S.stand && !pruefe(S.stand) ? wirksam(mitHub(S.plan), S.plan) : S.stand;
@@ -154,6 +166,101 @@ async function uebernimmMessung(row, speichern) {
   if (speichern) LS.set("messung", { rev: row.rev, data: row.data });
   setzeWirk();
 }
+// ---------- Kurse ----------
+// Zwischen zwei Abgleichen vom Surface bewertet die App die Depots selbst: Stückzahlen vom Surface, Tagesschlusskurse über die
+// Funktion „pf-kurse“ (Schlüssel der Kursquelle nur dort). Symbole und Kurse liegen verschlüsselt im Fach „kurse“.
+const KURS_URL = `${SUPABASE_URL}/functions/v1/pf-kurse`;
+async function kursFunktion(aktion, mehr = {}) {
+  const res = await fetch(KURS_URL, { method: "POST", headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY }, body: JSON.stringify({ aktion, token: S.keys.token, ...mehr }), cache: "no-store" });
+  if (!res.ok) { const e = new Error(`pf-kurse ${res.status}`); e.status = res.status; throw e; }
+  return res.json();
+}
+async function uebernimmKurse(row, speichern) {
+  const k = JSON.parse(await decrypt(S.keys.aes, "kurse", row.data));
+  S.kurse = k?.v === 1 ? k : null; S.kurseRev = row.rev;
+  if (speichern) LS.set("kurse", { rev: row.rev, data: row.data });
+  setzeWirk();
+}
+let kurseGeholt = false; // das Fach „kurse“ ist in dieser Sitzung schon einmal aus der Datenbank gelesen
+async function holeKurse() {
+  const r = await rpc("pf_get", { p_token: S.keys.token, p_slot: "kurse", p_known_rev: S.kurse ? S.kurseRev : null });
+  kurseGeholt = true;
+  if (r.unchanged) return;
+  if (r.data) await uebernimmKurse(r, true);
+  else if (S.kurse) { S.kurse = null; S.kurseRev = 0; LS.del("kurse"); setzeWirk(); } // Ablage wurde zurückgesetzt
+}
+/** Schreibt das Fach „kurse“. War ein anderes Gerät schneller, gilt dessen Stand (false). */
+async function schreibeKurse(neu) {
+  const keys = S.keys, data = await encrypt(keys.aes, "kurse", JSON.stringify(neu));
+  try {
+    const r = await rpc("pf_put", { p_token: keys.token, p_slot: "kurse", p_data: data, p_rev: S.kurseRev });
+    if (S.keys !== keys) return false;
+    S.kurse = neu; S.kurseRev = r.rev; LS.set("kurse", { rev: r.rev, data });
+    setzeWirk();
+    return true;
+  } catch (err) {
+    if (err.status !== 409 || S.keys !== keys) throw err;
+    await holeKurse();
+    return false;
+  }
+}
+const warte = (ms) => new Promise((fertig) => setTimeout(fertig, ms));
+let kursLauf = null; // laufender Abruf der Kurse
+/**
+ * Holt, was heute noch fehlt: Symbole zu neuen Wertpapieren, Wechselkurse, dann je Wertpapier die Schlusskurse – höchstens
+ * so viele Abrufe am Tag, wie die Quelle erlaubt, mit der Pause, die sie braucht. Läuft im Hintergrund; nach jedem Abruf
+ * wird das Fach geschrieben, damit kein Abruf doppelt verbraucht wird (auch nicht von einem zweiten Gerät). Ohne Schlüssel oder ohne Funktion bleibt
+ * alles beim Datenstand vom Surface.
+ */
+function aktualisiereKurse() {
+  if (!S.keys || !S.stand || pruefe(S.stand)) return Promise.resolve();
+  kursLauf ??= (async () => {
+    const keys = S.keys;
+    let k = null, offen = 0; // offen: Änderungen, die noch nicht im Fach stehen
+    const sichere = async () => { if (!offen) return true; offen = 0; const ok = await schreibeKurse(k); if (!ok) k = passend(S.kurse, S.kursLage.quelle); return ok; };
+    // Seite neu zeichnen, aber niemandem die Eingabe nehmen: Wer gerade tippt, sieht die neuen Werte beim nächsten Wechsel
+    const zeige = () => {
+      const tippt = document.activeElement?.matches?.("input, select, textarea");
+      if (S.tab === "einstellungen" && S.form && ungespeichert()) aktualisiereAktion(); else if (!tippt) render();
+    };
+    try {
+      if (!kurseGeholt) { const vorher = S.kurse; await holeKurse(); if (S.keys === keys && S.kurse !== vorher) zeige(); } // erst lesen, was ein anderes Gerät heute schon geholt hat
+      if (S.keys !== keys) return;
+      if (!S.kursLage) { S.kursLage = await kursFunktion("status"); if (S.keys !== keys) return; setzeWirk(); if (!S.kursLage.bereit) zeige(); }
+      if (!S.kursLage.bereit) return;
+      const st = S.kursLage, tag = heute();
+      k = passend(S.kurse, st.quelle);
+      let f = faellig(S.stand, k, tag);
+      if (!f.symbole.length && !f.fx.length && (!f.kurse.length || frei(k, tag, st.limit) <= 0)) return;
+      S.kursLage = { ...st, laeuft: true };
+      if (f.symbole.length) { k = mitSymbolen(k, (await kursFunktion("symbole", { isins: f.symbole })).symbole); offen++; f = faellig(S.stand, k, tag); }
+      if (f.fx.length) { k = mitFx(k, (await kursFunktion("fx", { waehrungen: f.fx })).fx, tag); offen++; }
+      for (let n = 0; S.keys === keys; n++) {
+        const isin = faellig(S.stand, k, tag).kurse[0];
+        if (!isin || frei(k, tag, st.limit) <= 0) break;
+        if (n > 0 && st.pause > 0) await warte(st.pause * 1000);
+        if (S.keys !== keys) return;
+        k = zaehle(k, tag);
+        const antwort = await kursFunktion("kurs", { symbol: symbol(k, isin).s }), r = mitAntwort(k, isin, antwort, tag);
+        k = r.kurse; offen++;
+        if (antwort?.grund === "schluessel") S.kursLage = { ...S.kursLage, fehler: "Die Kursquelle lehnt den Schlüssel ab." };
+        if (!r.weiter) break;
+        await sichere(); // nach jedem Abruf ablegen: Wer die App vorher schließt, verbraucht den Abruf nicht noch einmal
+      }
+    } catch { /* keine Verbindung oder die Funktion gibt es nicht: Es bleibt beim Datenstand vom Surface */ }
+    if (S.keys !== keys) return;
+    try { if (k) await sichere(); } catch { /* beim nächsten Öffnen wieder */ }
+    if (S.kursLage?.laeuft) {
+      S.kursLage = { ...S.kursLage, laeuft: false };
+      setzeWirk();
+      try { await messe(); } catch { /* ohne neuen Messpunkt geht es auch */ }
+      if (S.keys !== keys) return;
+      zeige();
+    }
+  })().finally(() => { kursLauf = null; });
+  return kursLauf;
+}
+
 let messGeholt = false; // das Fach „messung“ ist in dieser Sitzung schon einmal aus der Datenbank gelesen
 async function holeMessung() {
   const r = await rpc("pf_get", { p_token: S.keys.token, p_slot: "messung", p_known_rev: S.messung ? S.messRev : null });
@@ -177,16 +284,22 @@ async function schreibeMessung(neu, beiKonflikt = null) {
 }
 /**
  * Hält zum Datenstand einen Messpunkt fest (Depotwerte, Kontostände, Geldflüsse seit dem vorigen Punkt) und rechnet die
- * Gesamtrendite der Jahre mit Startwert, sobald die Buchungen aus dem Bank-Hub da sind. Je Datenstand vom Surface
- * entsteht ein Punkt; ändert sich nichts, wird nichts geschrieben.
+ * Gesamtrendite der Jahre mit Startwert, sobald die Buchungen aus dem Bank-Hub da sind. Je Tag des Datenstands entsteht
+ * ein Punkt (mit eigenen Kursen der Tag der Kurse, sonst der Lauf auf dem Surface); ändert sich nichts, wird nichts geschrieben.
  */
-async function messe(nochmal = true) {
+let messKette = Promise.resolve(); // Messläufe nacheinander: zwei gleichzeitige schrieben denselben Punkt zweimal
+function messe() {
+  const lauf = messKette.then(() => messeJetzt());
+  messKette = lauf.catch(() => {});
+  return lauf;
+}
+async function messeJetzt(nochmal = true) {
   if (!hubDaten || !S.keys || !S.stand || pruefe(S.stand) || !S.wirk) return;
   if (!messGeholt) await holeMessung(); // erst den Stand der Datenbank kennen, dann schreiben
   const auswahl = hubAuswahl(basisPlan()), nr = surfaceNr();
   if (!auswahl.length) return;
   const alt = S.messung, punkteAlt = alt?.punkte ?? [];
-  const p = messpunkt(S.wirk, hubDaten, { auswahl, surfaceNr: nr, vorher: vorgaenger(punkteAlt, planTag()), seit: hubGeladenSeit, heute: heute(), ...regelwerk() });
+  const p = messpunkt(S.wirk, hubDaten, { auswahl, surfaceNr: nr, vorher: vorgaenger(punkteAlt, String(S.wirk.heute).slice(0, 10)), seit: hubGeladenSeit, heute: heute(), ...regelwerk() });
   const start = alt?.start ?? {};
   const neu = { ...(alt ?? {}), v: 1, punkte: fuegeEin(punkteAlt, p) }; // alles Übrige (Startwerte, Zuordnungen) bleibt
   if (Object.keys(start).length) {
@@ -197,7 +310,7 @@ async function messe(nochmal = true) {
       uebertraege: alt?.uebertraege ?? [], ...regelwerk() });
   } else { delete neu.start; delete neu.jahre; }
   if (JSON.stringify(neu) === JSON.stringify(alt)) return;
-  await schreibeMessung(neu, nochmal ? () => messe(false) : null);
+  await schreibeMessung(neu, nochmal ? () => messeJetzt(false) : null);
 }
 /** Ändert die Messung (aendere(alt) liefert den neuen Stand) und schreibt sie; war ein anderes Gerät schneller, noch einmal auf dessen Stand. */
 async function aendereMessung(aendere) {
@@ -385,6 +498,7 @@ async function lade(manuell) {
     else if (!r.unchanged) S.phase = S.stand ? "bereit" : "leer";
     const planNeu = await holePlan();
     try { await holeMessung(); } catch { /* die Messung ist Zugabe: ohne sie geht alles andere weiter */ }
+    try { await holeKurse(); } catch { /* ebenso die Kurse */ }
     S.online = true; S.meldung = null;
     if (planNeu && S.tab === "einstellungen" && !ungespeichert()) S.form = S.plan ? formAusPlan(S.plan) : null;
     if (manuell) toast(neu ? "Neuer Stand geladen." : planNeu ? "Einstellungen neu geladen." : S.stand ? "Der Stand ist aktuell." : "Noch kein Datenstand vorhanden.");
@@ -442,6 +556,7 @@ function ladeHub() {
     }
     setzeWirk();
     if (S.tab === "einstellungen" && S.form && ungespeichert()) aktualisiereAktion(); else render();
+    aktualisiereKurse(); // im Hintergrund; danach entsteht der Messpunkt mit den neuen Kursen
   })().finally(() => { hubLaeuft = null; });
   return hubLaeuft;
 }
@@ -475,9 +590,9 @@ function zeigePruefung() {
 }
 
 function abmelden(text = null) {
-  LS.del("key"); LS.del("stand"); LS.del("plan"); LS.del("hubtage"); LS.del("messung");
-  pruefung = null; hubDaten = null; hubAbgelegt = null; messGeholt = false; hubGeladenSeit = null; jahrBuchungen = null;
-  Object.assign(S, { hub: null, hubTage: null, messung: null, messRev: 0, keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
+  LS.del("key"); LS.del("stand"); LS.del("plan"); LS.del("hubtage"); LS.del("messung"); LS.del("kurse");
+  pruefung = null; hubDaten = null; hubAbgelegt = null; messGeholt = false; kurseGeholt = false; hubGeladenSeit = null; jahrBuchungen = null;
+  Object.assign(S, { hub: null, hubTage: null, kurse: null, kurseRev: 0, kursLage: null, messung: null, messRev: 0, keys: null, stand: null, rev: 0, updatedAt: null, plan: null, planRev: 0, planAlt: false, wirk: null, form: null, meldung: null, phase: "gesperrt", sperrText: text });
   if (S.tab === "einstellungen") S.tab = S.vorher;
   schliesseBlatt();
   render();
@@ -507,6 +622,7 @@ async function entsperren(form) {
     S.gemerkt = LS.set("key", toB64(master));
     if (r.data) await uebernimmStand(r, true); else S.phase = "leer";
     try { await holePlan(); } catch (err) { if (!istNetzfehler(err)) S.meldung = fehlertext(err); }
+    try { await holeKurse(); } catch { /* die Kurse sind Zugabe: ohne sie gilt der Datenstand vom Surface */ }
     render();
     ladeHub();
   } catch (err) {
@@ -757,8 +873,10 @@ function htmlKopf() {
   if (st) {
     const ok = !pruefe(st);
     const u = ok ? ueberblick(S.wirk, heute()) : null;
-    zeile = `Bankdaten vom <b>${esc(zeitpunkt(st.bankdaten ?? st.erstellt))}</b>`;
-    if (u && u.tageAlt >= VERALTET_AB_TAGEN) hinweise += `<p class="hinweis">Die Bankdaten sind ${u.tageAlt} Tage alt. Neue entstehen, wenn das Programm auf dem Surface läuft.</p>`;
+    const kursTag = ok ? S.wirk?.kursTag : null;
+    zeile = `Bankdaten vom <b>${esc(zeitpunkt(st.bankdaten ?? st.erstellt))}</b>${kursTag ? `<span data-kurstag>, Kurse vom <b>${esc(datum(kursTag))}</b></span>` : ""}`;
+    // Mit eigenen Kursen ist ein älterer Datenstand vom Surface der Normalfall: Dann zählt, wie alt die Kurse sind.
+    if (u && u.tageAlt >= VERALTET_AB_TAGEN && !(kursTag && tageZwischen(kursTag, heute()) <= VERALTET_AB_TAGEN + 2)) hinweise += `<p class="hinweis">Die Bankdaten sind ${u.tageAlt} Tage alt. Neue entstehen, wenn das Programm auf dem Surface läuft.</p>`;
   }
   if (!S.online) hinweise += `<p class="hinweis">Keine Verbindung. Zu sehen ist der zuletzt geladene Stand.</p>`;
   if (S.meldung) hinweise += `<p class="hinweis fehler">${esc(S.meldung)}</p>`;
@@ -992,6 +1110,8 @@ async function start() {
       if (planCache?.data) { try { await uebernimmPlan(planCache, false); } catch { LS.del("plan"); S.plan = null; S.planRev = 0; setzeWirk(); } }
       const messCache = LS.get("messung"); // Messpunkte vom letzten Mal
       if (messCache?.data) { try { await uebernimmMessung(messCache, false); } catch { LS.del("messung"); S.messung = null; S.messRev = 0; } }
+      const kursCache = LS.get("kurse"); // Kurse vom letzten Mal
+      if (kursCache?.data) { try { await uebernimmKurse(kursCache, false); } catch { LS.del("kurse"); S.kurse = null; S.kurseRev = 0; } }
       const hubCache = LS.get("hubtage"); // Entnahmen aus dem Bank-Hub vom letzten Mal, bis neue geladen sind
       if (hubCache) { try { S.hubTage = JSON.parse(await decrypt(S.keys.aes, "hubtage", hubCache)); setzeWirk(); } catch { LS.del("hubtage"); } }
     } catch {
