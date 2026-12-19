@@ -25,6 +25,15 @@ export function zeitpunkt(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(String(iso ?? ""));
   return m ? `${m[3]}.${m[2]}.${m[1]}, ${m[4]}:${m[5]}` : datum(iso);
 }
+/**
+ * Zeitpunkt der Bankdaten für die Kopfzeile: der jüngste Kontostand aus dem Bank-Hub (Konten mit quelle "bankhub"),
+ * sonst der Datenstand vom Surface. Ist der Abgleich vom Surface jünger, zählt er. Ergebnis "JJJJ-MM-TT HH:MM:SS" oder "".
+ */
+export function bankdatenVon(stand) {
+  const norm = (s) => String(s ?? "").replace("T", " ").slice(0, 19);
+  const kandidaten = [norm(stand?.bankdaten ?? stand?.erstellt), ...(stand?.konten ?? []).filter((k) => k.quelle === "bankhub").map((k) => norm(k.saldoDatum))];
+  return kandidaten.filter((s) => /^\d{4}-\d\d-\d\d/.test(s)).sort().pop() ?? "";
+}
 /** Ganze Tage zwischen zwei Kalendertagen (ISO-Texte), nie negativ. */
 export function tageZwischen(vonIso, bisIso) {
   const a = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(vonIso ?? "")), b = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(bisIso ?? ""));

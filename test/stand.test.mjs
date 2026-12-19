@@ -1,7 +1,7 @@
 // Überblick: Zahlen für die erste Seite, Marken der Maßkette, Schreibweisen.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ueberblick, entnahmenJahr, ergebnis, pruefe, eur, prozent, monatJahr, monat, datum, quoteText, fehlbetrag, tageZwischen, EREIGNIS_WORT } from "../public/lib/stand.js";
+import { ueberblick, entnahmenJahr, ergebnis, pruefe, eur, prozent, monatJahr, monat, datum, quoteText, fehlbetrag, tageZwischen, EREIGNIS_WORT, bankdatenVon } from "../public/lib/stand.js";
 import { muster } from "./_muster.mjs";
 const nahe = (a, b, was) => assert.ok(Math.abs(a - b) < 1e-6, `${was}: ${a} statt ${b}`);
 
@@ -122,4 +122,14 @@ test("Reichweite mit Lücke, aufgebraucht und ohne Lücke; Ereignisse im Plan", 
   assert.deepEqual([gut.aufgebrauchtAb, gut.lueckeAb, gut.luecken.length], [null, null, 0]);
   const zwei = ergebnis(muster({ einmal: [{ name: "Dach", am: "2029-05", betrag: -26000 }], schulden: [], werte: muster().plan.werte.filter((w) => w.art !== "auszahlung") }));
   assert.deepEqual(zwei.ereignisse.map((x) => [x.art, x.name, x.monat, x.betrag]), [["abfluss", "Dach", "2029-05", 26000]]);
+});
+
+test("Bankdaten der Kopfzeile: jüngster Kontostand aus dem Bank-Hub, sonst der Datenstand vom Surface", () => {
+  const surface = { bankdaten: "2026-12-07T21:37:05", konten: [{ nr: "…0001", saldoDatum: "2026-12-07 18:00:00", quelle: "surface" }] };
+  assert.equal(bankdatenVon(surface), "2026-12-07 21:37:05", "nur Surface");
+  const mitHub = { ...surface, konten: [...surface.konten, { nr: "…0002", saldoDatum: "2026-12-09 05:23:41", quelle: "bankhub" }, { nr: "…0003", saldoDatum: "2026-12-08 05:23:00", quelle: "bankhub" }] };
+  assert.equal(bankdatenVon(mitHub), "2026-12-09 05:23:41", "jüngster Abruf im Hub");
+  assert.equal(bankdatenVon({ ...mitHub, bankdaten: "2026-12-09T18:30:00" }), "2026-12-09 18:30:00", "Surface jünger als der Hub");
+  assert.equal(bankdatenVon({ erstellt: "2026-12-10T08:00:00", konten: [{ quelle: "bankhub", saldoDatum: null }] }), "2026-12-10 08:00:00", "Hub-Konto ohne Kontostand zählt nicht");
+  assert.equal(bankdatenVon(null), "");
 });

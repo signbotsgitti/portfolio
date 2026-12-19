@@ -95,9 +95,13 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     Bestands auf 5 % zum Kurs der Bank passen, sonst bleibt die Position beim Wert der Bank (ebenso alles ohne Symbol,
     etwa Anleihen). Die Kurse holt die Edge Function `pf-kurse` (`supabase/functions/`, Logik in `_shared/kurse.js`):
     ISIN → Symbol über OpenFIGI, Schlusskurse bei einer Quelle mit Schlüssel, Wechselkurse der EZB für Symbole in
-    fremder Währung. Der Schlüssel liegt nur als Secret in Supabase; Symbole und Kurse liegen verschlüsselt im Fach
+    fremder Währung (auch noch im selben Lauf, wenn ein Wertpapier an einen Börsenplatz in anderer Währung wechselt). Der Schlüssel liegt nur als Secret in Supabase; Symbole und Kurse liegen verschlüsselt im Fach
     `kurse`. Geholt wird beim Öffnen im Hintergrund, je Wertpapier höchstens einmal am Tag und nie mehr, als die Quelle
-    erlaubt. Der Tag des Datenstands rückt auf den Tag der Kurse vor (Kopfzeile „Kurse vom …“); je Depot steht der
+    erlaubt. Der Tag des Datenstands rückt auf den Tag der Kurse vor. Die Kopfzeile hat zwei Zeilen: „Bankdaten vom …“
+    (jüngster Kontostand aus dem Bank-Hub, sonst der Abgleich vom Surface) und „Kurse vom …“ (ohne eigene Kurse
+    „Depots vom …“, der Abgleich vom Surface). In der iPhone-App vom Home-Bildschirm rückt sie unter den Streifen mit
+    Unschärfe, den iOS unter die Statusleiste legt (`@supports (-webkit-touch-callout: none)` mit
+    `display-mode: standalone`). Je Depot steht der
     Tag des Bestands dabei, unter „Depots“ die Lage je Wertpapier. Käufe und Verkäufe kennt die App erst nach dem
     nächsten Abgleich: Meldet ein gewähltes Konto eine Wertpapierbuchung nach dem Tag des Bestands, weist sie darauf
     hin. Depotüberträge und Kapitalmaßnahmen ohne Geldbuchung erkennt sie nicht.

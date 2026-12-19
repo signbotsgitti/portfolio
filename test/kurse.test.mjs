@@ -63,6 +63,9 @@ test("Was zu holen ist, das Kontingent und die Antworten der Kursfunktion", () =
   assert.deepEqual(faellig(stand(), k, H), { symbole: [], kurse: [A, B, D], fx: ["USD"] }, "die Anleihe ohne Symbol ist nicht fällig");
   k = mitFx(k, { USD: [["2026-12-14", 1.05]], JPY: [] }, H);
   assert.deepEqual([k.fx, k.fxAm, faellig(stand(), k, H).fx], [{ USD: [["2026-12-14", 1.05]] }, H, []]);
+  // wechselt ein Wertpapier an einen Börsenplatz in anderer Währung, ist deren Kurs noch am selben Tag fällig
+  const gbp = { ...k, sym: { ...k.sym, [D]: { l: [{ s: "MUD.DEX", w: "EUR", platz: "Xetra" }, { s: "MUD.L", w: "GBP", platz: "London" }], i: 1 } } };
+  assert.deepEqual([faellig(stand(), gbp, H).fx, faellig(stand(), mitFx(gbp, { GBP: [["2026-12-14", 0.83]] }, H), H).fx], [["GBP"], []]);
   // Kontingent
   assert.deepEqual([frei(k, H, 25), frei(zaehle(zaehle(k, H), H), H, 25), frei(zaehle(k, "2026-12-14"), H, 25), frei({ ...k, aus: H }, H, 25), frei(zaehle(k, H), H, 1)], [25, 23, 25, 0, 0]);
   // Kurse kommen

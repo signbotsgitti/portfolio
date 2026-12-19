@@ -4,7 +4,7 @@
 // Lesbar wird alles erst hier auf dem Gerät.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encrypt, decrypt, toB64, fromB64, KENNWORT_LEN } from "./lib/crypto.js";
-import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, entnahmenJahr, eur, fehlbetrag, monatJahr as monatText, tageZwischen } from "./lib/stand.js";
+import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, entnahmenJahr, eur, fehlbetrag, monatJahr as monatText, tageZwischen, bankdatenVon } from "./lib/stand.js";
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent, leseTag, leseZahl } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlJahrBuchungen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { themenZustand } from "./lib/zustand.js";
@@ -13,7 +13,7 @@ import { mitKursen, faellig, frei, zaehle, mitSymbolen, mitFx, mitAntwort, passe
 import { vorgaenger, fuegeEin } from "./lib/messung.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.9.0";
+const VERSION = "2.9.1";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -234,7 +234,15 @@ function aktualisiereKurse() {
       if (!f.symbole.length && !f.fx.length && (!f.kurse.length || frei(k, tag, st.limit) <= 0)) return;
       S.kursLage = { ...st, laeuft: true };
       if (f.symbole.length) { k = mitSymbolen(k, (await kursFunktion("symbole", { isins: f.symbole })).symbole); offen++; f = faellig(S.stand, k, tag); }
-      if (f.fx.length) { k = mitFx(k, (await kursFunktion("fx", { waehrungen: f.fx })).fx, tag); offen++; }
+      // Wechselkurse: am Anfang und wieder, sobald ein Wertpapier an einen Börsenplatz in anderer Währung wechselt (je Währung einmal im Lauf)
+      const versucht = new Set();
+      const holeFx = async () => {
+        const fehlt = faellig(S.stand, k, tag).fx.filter((w) => !versucht.has(w));
+        if (!fehlt.length) return;
+        fehlt.forEach((w) => versucht.add(w));
+        k = mitFx(k, (await kursFunktion("fx", { waehrungen: fehlt })).fx, tag); offen++;
+      };
+      if (f.fx.length) await holeFx();
       for (let n = 0; S.keys === keys; n++) {
         const isin = faellig(S.stand, k, tag).kurse[0];
         if (!isin || frei(k, tag, st.limit) <= 0) break;
@@ -245,6 +253,7 @@ function aktualisiereKurse() {
         k = r.kurse; offen++;
         if (antwort?.grund === "schluessel") S.kursLage = { ...S.kursLage, fehler: "Die Kursquelle lehnt den Schlüssel ab." };
         if (!r.weiter) break;
+        try { await holeFx(); } catch { /* ohne Wechselkurs bleibt es dort beim Wert der Bank */ }
         await sichere(); // nach jedem Abruf ablegen: Wer die App vorher schließt, verbraucht den Abruf nicht noch einmal
       }
     } catch { /* keine Verbindung oder die Funktion gibt es nicht: Es bleibt beim Datenstand vom Surface */ }
@@ -835,7 +844,7 @@ function htmlLeiste() {
 function geraetInfo() {
   const st = S.stand, plan = basisPlan(), staende = plan?.staende ?? [];
   return { zeilen: [
-    ["Bankdaten vom", st ? zeitpunkt(st.bankdaten ?? st.erstellt) : "–"],
+    ["Depotbestand vom", st ? zeitpunkt(st.bankdaten ?? st.erstellt) : "–"],
     ["Hochgeladen", S.updatedAt ? ortszeit(S.updatedAt) : "–"],
     ["Surface-Programm", st?.programm ? `Version ${String(st.programm).split(" ")[0]}` : "–"],
     ["App", `Version ${VERSION}`],
@@ -874,9 +883,13 @@ function htmlKopf() {
     const ok = !pruefe(st);
     const u = ok ? ueberblick(S.wirk, heute()) : null;
     const kursTag = ok ? S.wirk?.kursTag : null;
-    zeile = `Bankdaten vom <b>${esc(zeitpunkt(st.bankdaten ?? st.erstellt))}</b>${kursTag ? `<span data-kurstag>, Kurse vom <b>${esc(datum(kursTag))}</b></span>` : ""}`;
-    // Mit eigenen Kursen ist ein älterer Datenstand vom Surface der Normalfall: Dann zählt, wie alt die Kurse sind.
-    if (u && u.tageAlt >= VERALTET_AB_TAGEN && !(kursTag && tageZwischen(kursTag, heute()) <= VERALTET_AB_TAGEN + 2)) hinweise += `<p class="hinweis">Die Bankdaten sind ${u.tageAlt} Tage alt. Neue entstehen, wenn das Programm auf dem Surface läuft.</p>`;
+    // Zwei Zeilen: Kontostände (Bank-Hub, sonst Surface) und wie die Depots bewertet sind (eigene Kurse, sonst der Abgleich vom Surface)
+    const surface = String(st.bankdaten ?? st.erstellt ?? ""), bank = ok ? bankdatenVon(S.wirk) : surface;
+    zeile = `<span data-bankdaten>Bankdaten vom <b>${esc(zeitpunkt(bank || surface))}</b></span>`;
+    if (kursTag) zeile += `<span data-kurstag>Kurse vom <b>${esc(datum(kursTag))}</b></span>`;
+    else if (ok && st.depots?.length && bank.slice(0, 10) !== surface.slice(0, 10)) zeile += `<span data-depottag>Depots vom <b>${esc(datum(surface))}</b></span>`;
+    // Mit eigenen Kursen ist ein älterer Depotbestand vom Surface der Normalfall: Dann zählt, wie alt die Kurse sind.
+    if (u && u.tageAlt >= VERALTET_AB_TAGEN && !(kursTag && tageZwischen(kursTag, heute()) <= VERALTET_AB_TAGEN + 2)) hinweise += `<p class="hinweis">Der Depotbestand ist ${u.tageAlt} Tage alt. Einen neuen gibt es, wenn das Programm auf dem Surface läuft.</p>`;
   }
   if (!S.online) hinweise += `<p class="hinweis">Keine Verbindung. Zu sehen ist der zuletzt geladene Stand.</p>`;
   if (S.meldung) hinweise += `<p class="hinweis fehler">${esc(S.meldung)}</p>`;

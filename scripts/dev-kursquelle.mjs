@@ -24,16 +24,18 @@ const EZB = `<gesmes:Envelope><Cube><Cube time="2026-12-11"><Cube currency="USD"
 
 /**
  * fetch-Ersatz. kontingent: Nach so vielen Kursabrufen meldet die Quelle, dass die Abrufe für heute aufgebraucht sind.
- * abgelehnt: Die Quelle lehnt den Schlüssel ab.
+ * abgelehnt: Die Quelle lehnt den Schlüssel ab. wechsel: …0006 gibt es laut OpenFIGI auch an Xetra, dort aber ohne Kurse:
+ * Die App wechselt im Lauf an den Börsenplatz in den USA und braucht erst dann den Dollarkurs.
  */
-export function kursquelle({ kontingent = Infinity, abgelehnt = false, log = () => {} } = {}) {
+export function kursquelle({ kontingent = Infinity, abgelehnt = false, wechsel = false, log = () => {} } = {}) {
+  const figi = wechsel ? { ...FIGI, [ISIN(6)]: [["MUT", "GY"], ["MUT", "US"]] } : FIGI;
   let abrufe = 0;
   return async (url, init) => {
     const u = String(url);
     if (u.startsWith("https://api.openfigi.com/")) {
       const jobs = JSON.parse(init.body);
       log(`figi ${jobs.length}`);
-      return Response.json(jobs.map((j) => (FIGI[j.idValue] ? { data: FIGI[j.idValue].map(([ticker, exchCode, marketSector = "Equity"]) => ({ ticker, exchCode, marketSector })) } : { warning: "No identifier found." })));
+      return Response.json(jobs.map((j) => (figi[j.idValue] ? { data: figi[j.idValue].map(([ticker, exchCode, marketSector = "Equity"]) => ({ ticker, exchCode, marketSector })) } : { warning: "No identifier found." })));
     }
     if (u.startsWith("https://www.alphavantage.co/")) {
       const symbol = new URL(u).searchParams.get("symbol");

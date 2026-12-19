@@ -31,13 +31,14 @@ async function rpc(fn, params) {
 
 // Ersatz für die Edge Function „pf-kurse“: dieselbe Logik mit einer nachgestellten Kursquelle (scripts/dev-kursquelle.mjs).
 // DEV_KURSE=an: Schlüssel hinterlegt; DEV_KURSE=<Zahl>: ebenso, nach so vielen Abrufen ist das Kontingent der Quelle
-// erschöpft; DEV_KURSE=abgelehnt: die Quelle lehnt den Schlüssel ab; DEV_KURSE=404: die Funktion gibt es nicht.
+// erschöpft; DEV_KURSE=abgelehnt: die Quelle lehnt den Schlüssel ab; DEV_KURSE=404: die Funktion gibt es nicht;
+// DEV_KURSE=wechsel: ein Wertpapier wechselt im Lauf an einen Börsenplatz in Dollar (siehe dev-kursquelle.mjs).
 // Ohne Angabe: Funktion da, aber noch kein Schlüssel hinterlegt.
 const KURSE = process.env.DEV_KURSE || "ohne";
 const kurse = KURSE !== "404" ? kurseHandler({
   pruefeToken: async (token) => { await db.query("select public.pf_check($1)", [token]); },
   quelle: "alphavantage", schluessel: { alphavantage: KURSE === "ohne" ? "" : "dev" }, pause: 0, limit: Number(process.env.DEV_KURSE_LIMIT) || undefined,
-  fetch: kursquelle({ kontingent: /^\d+$/.test(KURSE) ? Number(KURSE) : Infinity, abgelehnt: KURSE === "abgelehnt", log: (t) => console.log(`KURSQUELLE ${t}`) }),
+  fetch: kursquelle({ kontingent: /^\d+$/.test(KURSE) ? Number(KURSE) : Infinity, abgelehnt: KURSE === "abgelehnt", wechsel: KURSE === "wechsel", log: (t) => console.log(`KURSQUELLE ${t}`) }),
 }) : null;
 
 createServer(async (req, res) => {

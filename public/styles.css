@@ -68,7 +68,16 @@ button { font: inherit; color: inherit; }
 /* ---------- Kopfzeile ---------- */
 .kopf { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; }
 .kopf .stand { color: var(--tinte-2); font-size: 0.8125rem; }
-.kopf .stand b { font-weight: 600; color: var(--tinte); }
+.kopf .stand > span { display: block; } /* Bankdaten, darunter Kurse (oder Depots) – jede Angabe in einer eigenen Zeile */
+.kopf .stand b { font-weight: 600; color: var(--tinte); white-space: nowrap; }
+@media (max-width: 359px) { .kopf .stand { font-size: 0.75rem; } } /* schmale Geräte: Datum und Uhrzeit bleiben in der Zeile */
+/* iPhone-App vom Home-Bildschirm: iOS legt unter die Statusleiste einen Streifen mit Unschärfe, der etwas tiefer reicht
+   als der sichere Bereich. Die Kopfzeile rückt darunter. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    #app { padding-top: calc(env(safe-area-inset-top) + 32px); }
+  }
+}
 .kopf-knoepfe { display: flex; align-items: center; margin-right: -8px; }
 .rund {
   flex: none; width: 42px; height: 42px;

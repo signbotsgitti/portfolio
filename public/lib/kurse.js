@@ -58,7 +58,8 @@ export function faellig(stand, kurse, heute) {
   return {
     symbole: alle.filter((i) => !kurse.sym?.[i]),
     kurse: mit.filter((i) => kurse.k?.[i]?.am !== heute).sort((a, b) => String(kurse.k?.[a]?.am ?? "").localeCompare(String(kurse.k?.[b]?.am ?? ""))),
-    fx: kurse.fxAm === heute ? [] : waehrungen,
+    // einmal am Tag alle, dazu jede Währung ohne Kurse (ein Wertpapier ist an einen Börsenplatz in anderer Währung gewechselt)
+    fx: waehrungen.filter((w) => kurse.fxAm !== heute || !kurse.fx?.[w]?.length),
   };
 }
 /** Noch freie Abrufe heute. */
