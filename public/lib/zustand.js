@@ -6,7 +6,7 @@
 //   - Hinweise je Thema: Einkünfte und Ausgaben mit vergangenem „bis“ oder einmalige Zahlungen in der Vergangenheit;
 //     Versicherungen mit vergangener Auszahlung oder einem Rückkaufswert, dessen Stand älter als 12 Monate ist;
 //     Immobilien und Sonstige Werte mit vergangenem Verkauf, vergangenem Kreditende oder einem Wert bzw. einer Restschuld
-//     mit Stand älter als 12 Monate; Banken mit alten Bankdaten vom Surface, einem Fehler des Bank-Hubs oder einer
+//     mit Stand älter als 12 Monate; Banken mit altem Depotbestand vom Surface (ohne aktuelle eigene Kurse), einem Fehler des Bank-Hubs oder einer
 //     Freigabe, die in weniger als 14 Tagen endet. Renten und Annahmen: nur Fehler. Ziele: mindestens eine Stufe.
 import { monatNr } from "./rechnung.js";
 import { tageZwischen } from "./stand.js";
@@ -21,7 +21,7 @@ export const FREIGABE_WARNEN_TAGE = 14;
  * @param {string} o.jetzt            Monat der Bankdaten "JJJJ-MM" (wie die Einstellungen „vorbei“ rechnen)
  * @param {string} o.heute            heutiger Tag "JJJJ-MM-TT" (für die Freigaben des Bank-Hubs)
  * @param {boolean} [o.standDa]       gibt es einen Datenstand vom Surface?
- * @param {number} [o.tageAlt]        Alter der Bankdaten vom Surface in Tagen
+ * @param {number} [o.tageAlt]        Alter des Depotbestands vom Surface in Tagen (0, solange eigene Kurse aktuell sind)
  * @param {number} [o.veraltetAb]     ab so vielen Tagen gelten sie als alt (wie der Hinweis im Überblick)
  * @param {object|null} [o.hub]       Bank-Hub: { fehler, konten: [{ gueltigBis }] }
  * @returns {Record<string, "ok"|"pruefen"|null>}

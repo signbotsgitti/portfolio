@@ -49,17 +49,29 @@ export function isins(stand) {
 export function symbol(kurse, isin) { const e = kurse?.sym?.[isin]; return e?.l?.[e.i ?? 0] ?? null; }
 
 /**
- * Was heute noch zu holen ist: symbole (ISIN ohne Zuordnung), kurse (ISIN mit Symbol, heute noch nicht abgerufen; am
- * längsten nicht abgerufene zuerst), fx (fremde Währungen, heute noch nicht geholt).
+ * Der jüngste Tag, für den es einen Schlusskurs geben kann: werktags heute (nach Börsenschluss), am Samstag und Sonntag
+ * der Freitag davor. Börsenfeiertage kennt die App nicht; an ihnen wird wie an einem Werktag einmal abgerufen.
+ */
+export function juengsterBoersentag(heute) {
+  const [j, m, t] = tagVon(heute).split("-").map(Number), d = new Date(Date.UTC(j, m - 1, t)), wt = d.getUTCDay(); // 0 Sonntag, 6 Samstag
+  if (wt === 0) d.setUTCDate(d.getUTCDate() - 2); else if (wt === 6) d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+const juengster = (reihe) => (reihe?.length ? reihe[reihe.length - 1][0] : "");
+/**
+ * Was heute noch zu holen ist: symbole (ISIN ohne Zuordnung), kurse (ISIN mit Symbol, heute noch nicht abgerufen und ohne
+ * den jüngsten möglichen Schlusskurs; am längsten nicht abgerufene zuerst), fx (fremde Währungen ohne Kurse oder, einmal
+ * am Tag, ohne den jüngsten möglichen Referenzkurs). Am Wochenende ist mit den Freitagskursen nichts fällig.
  */
 export function faellig(stand, kurse, heute) {
-  const alle = isins(stand), mit = alle.filter((i) => symbol(kurse, i));
+  const alle = isins(stand), mit = alle.filter((i) => symbol(kurse, i)), moeglich = juengsterBoersentag(heute);
   const waehrungen = [...new Set(mit.map((i) => symbol(kurse, i).w).filter((w) => w !== "EUR"))];
   return {
     symbole: alle.filter((i) => !kurse.sym?.[i]),
-    kurse: mit.filter((i) => kurse.k?.[i]?.am !== heute).sort((a, b) => String(kurse.k?.[a]?.am ?? "").localeCompare(String(kurse.k?.[b]?.am ?? ""))),
-    // einmal am Tag alle, dazu jede Währung ohne Kurse (ein Wertpapier ist an einen Börsenplatz in anderer Währung gewechselt)
-    fx: waehrungen.filter((w) => kurse.fxAm !== heute || !kurse.fx?.[w]?.length),
+    kurse: mit.filter((i) => kurse.k?.[i]?.am !== heute && juengster(kurse.k?.[i]?.r) < moeglich)
+      .sort((a, b) => String(kurse.k?.[a]?.am ?? "").localeCompare(String(kurse.k?.[b]?.am ?? ""))),
+    // jede Währung ohne Kurse sofort (auch wenn ein Wertpapier im Lauf an einen Börsenplatz in anderer Währung wechselt)
+    fx: waehrungen.filter((w) => !kurse.fx?.[w]?.length || (kurse.fxAm !== heute && juengster(kurse.fx[w]) < moeglich)),
   };
 }
 /** Noch freie Abrufe heute. */

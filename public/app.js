@@ -4,7 +4,7 @@
 // Lesbar wird alles erst hier auf dem Gerät.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { normalizeKennwort, isKennwort, masterFromKennwort, keysFromMaster, encrypt, decrypt, toB64, fromB64, KENNWORT_LEN } from "./lib/crypto.js";
-import { zeitpunkt, datum, pruefe, ueberblick, ergebnis, entnahmenJahr, eur, fehlbetrag, monatJahr as monatText, tageZwischen, bankdatenVon } from "./lib/stand.js";
+import { zeitpunkt, datum, pruefe, ergebnis, entnahmenJahr, eur, fehlbetrag, monatJahr as monatText, tageZwischen, bankdatenVon } from "./lib/stand.js";
 import { ausStand, ausSpeicher, fuerSpeicher, mitStand, wirksam, formAusPlan, planAusForm, fuegeVersicherungenEin, gleich, rechnetUm, EMPFEHLUNG, MAX_ZIELE, zeigeProzent, leseTag, leseZahl } from "./lib/plan.js";
 import { esc, icon, ABTEILUNGEN, htmlUeberblick, htmlVermoegen, htmlJahrBuchungen, htmlEntnahmen, htmlPlan, fuelleErfolg, zeigeAblesung, zeileBeiPunkt, wegeZurLuecke, zeichne as zeichneAnsicht } from "./ansichten.js";
 import { themenZustand } from "./lib/zustand.js";
@@ -13,7 +13,7 @@ import { mitKursen, faellig, frei, zaehle, mitSymbolen, mitFx, mitAntwort, passe
 import { vorgaenger, fuegeEin } from "./lib/messung.js";
 import { htmlEinstellungen, htmlPruefung, htmlUnten, htmlZielUebersicht, zeigeThema, themaVon, themaDerKarte, gruppeDerKarte, zeigeAbhaengiges, leseForm, listeImForm, LEERE_ZEILE, THEMEN } from "./einstellungen.js";
 
-const VERSION = "2.9.2";
+const VERSION = "2.9.3";
 const RPC_TIMEOUT_MS = 20000;
 const VERALTET_AB_TAGEN = 3;
 
@@ -130,6 +130,15 @@ function depotHinweis(plan) {
   if (!tage.length || !auswahl.length) return null;
   const w = wertpapierSeit(hubDaten, { auswahl, surfaceNr: surfaceNr(), seit: tage[0], ...regelwerk() });
   return w.anzahl ? w : null;
+}
+/**
+ * Alter des Depotbestands vom Surface in Tagen, so wie es für Hinweis oben und Kachel „Banken“ zählt: 0, solange eigene
+ * Kurse aktuell sind (mit eigenen Kursen ist ein älterer Depotbestand der Normalfall; +2 Tage für Wochenende und Feiertage).
+ */
+function depotAlter() {
+  const bankTag = String(S.stand?.bankdaten ?? S.stand?.erstellt ?? "").slice(0, 10), kursTag = S.wirk?.kursTag;
+  if (!bankTag || (kursTag && tageZwischen(kursTag, heute()) <= VERALTET_AB_TAGEN + 2)) return 0;
+  return tageZwischen(bankTag, heute());
 }
 function setzeWirk() {
   S.wirk = S.stand && !pruefe(S.stand) ? wirksam(mitHub(S.plan), S.plan) : S.stand;
@@ -673,9 +682,8 @@ function aktualisiereAktion() {
 }
 /** Punkte auf den Kacheln: grün „in Ordnung“, orange „bitte prüfen“, ohne Punkt bei leeren Themen (lib/zustand.js). */
 function zeigeZustand(unten, plan, themen) {
-  const bankTag = String(S.stand?.bankdaten ?? S.stand?.erstellt ?? "").slice(0, 10);
   const z = themenZustand({ plan, fehlerThemen: themen, jetzt: planTag().slice(0, 7), heute: heute(), standDa: Boolean(S.stand),
-    tageAlt: bankTag ? tageZwischen(bankTag, heute()) : 0, veraltetAb: VERALTET_AB_TAGEN, hub: S.hub });
+    tageAlt: depotAlter(), veraltetAb: VERALTET_AB_TAGEN, hub: S.hub });
   for (const k of unten.querySelectorAll('[data-akt="thema"]')) {
     const zustand = z[k.dataset.thema] ?? null, name = (THEMEN.find((t) => t.id === k.dataset.thema)?.name ?? "").replace(/\u00ad/g, "");
     if (zustand) { k.dataset.status = zustand; k.setAttribute("aria-label", `${name}, ${zustand === "ok" ? "in Ordnung" : "bitte prüfen"}`); }
@@ -881,15 +889,14 @@ function htmlKopf() {
   let zeile = "Noch kein Datenstand", hinweise = "";
   if (st) {
     const ok = !pruefe(st);
-    const u = ok ? ueberblick(S.wirk, heute()) : null;
     const kursTag = ok ? S.wirk?.kursTag : null;
     // Zwei Zeilen: Kontostände (Bank-Hub, sonst Surface) und wie die Depots bewertet sind (eigene Kurse, sonst der Abgleich vom Surface)
     const surface = String(st.bankdaten ?? st.erstellt ?? ""), bank = ok ? bankdatenVon(S.wirk) : surface;
     zeile = `<span data-bankdaten>Bankdaten vom <b>${esc(zeitpunkt(bank || surface))}</b></span>`;
     if (kursTag) zeile += `<span data-kurstag>Kurse vom <b>${esc(datum(kursTag))}</b></span>`;
     else if (ok && st.depots?.length && bank.slice(0, 10) !== surface.slice(0, 10)) zeile += `<span data-depottag>Depots vom <b>${esc(datum(surface))}</b></span>`;
-    // Mit eigenen Kursen ist ein älterer Depotbestand vom Surface der Normalfall: Dann zählt, wie alt die Kurse sind.
-    if (u && u.tageAlt >= VERALTET_AB_TAGEN && !(kursTag && tageZwischen(kursTag, heute()) <= VERALTET_AB_TAGEN + 2)) hinweise += `<p class="hinweis">Der Depotbestand ist ${u.tageAlt} Tage alt. Einen neuen gibt es, wenn das Programm auf dem Surface läuft.</p>`;
+    const alt = ok ? depotAlter() : 0; // mit aktuellen eigenen Kursen kein Hinweis (wie die Kachel „Banken“)
+    if (alt >= VERALTET_AB_TAGEN) hinweise += `<p class="hinweis">Der Depotbestand ist ${alt} Tage alt. Einen neuen gibt es, wenn das Programm auf dem Surface läuft.</p>`;
   }
   if (!S.online) hinweise += `<p class="hinweis">Keine Verbindung. Zu sehen ist der zuletzt geladene Stand.</p>`;
   if (S.meldung) hinweise += `<p class="hinweis fehler">${esc(S.meldung)}</p>`;

@@ -96,8 +96,9 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
     etwa Anleihen). Die Kurse holt die Edge Function `pf-kurse` (`supabase/functions/`, Logik in `_shared/kurse.js`):
     ISIN → Symbol über OpenFIGI, Schlusskurse bei einer Quelle mit Schlüssel, Wechselkurse der EZB für Symbole in
     fremder Währung (auch noch im selben Lauf, wenn ein Wertpapier an einen Börsenplatz in anderer Währung wechselt). Der Schlüssel liegt nur als Secret in Supabase; Symbole und Kurse liegen verschlüsselt im Fach
-    `kurse`. Geholt wird beim Öffnen im Hintergrund, je Wertpapier höchstens einmal am Tag und nie mehr, als die Quelle
-    erlaubt. Der Tag des Datenstands rückt auf den Tag der Kurse vor. Die Kopfzeile hat zwei Zeilen: „Bankdaten vom …“
+    `kurse`. Geholt wird beim Öffnen im Hintergrund, je Wertpapier höchstens einmal am Tag, nur wenn es einen neueren
+    Schlusskurs geben kann (werktags den des Tages, am Wochenende den vom Freitag; Börsenfeiertage kennt die App nicht)
+    und nie mehr, als die Quelle erlaubt. Der Tag des Datenstands rückt auf den Tag der Kurse vor. Die Kopfzeile hat zwei Zeilen: „Bankdaten vom …“
     (jüngster Kontostand aus dem Bank-Hub, sonst der Abgleich vom Surface) und „Kurse vom …“ (ohne eigene Kurse
     „Depots vom …“, der Abgleich vom Surface). In der iPhone-App vom Home-Bildschirm rückt sie unter den Streifen mit
     Unschärfe, den iOS unter die Statusleiste legt (`@supports (-webkit-touch-callout: none)` mit
@@ -128,8 +129,8 @@ dieses Repository sehen nur Unlesbares; lesbar wird der Datenstand erst auf eine
   - **Zustand je Thema:** Ein Punkt auf jeder Kachel der Einstellungen zeigt grün „in Ordnung“ oder orange „bitte
     prüfen“ (für Screenreader im Namen der Kachel), beim Tippen aktualisiert. Orange machen Fehler, die das Speichern
     verhindern (jedem Fehler ist sein Thema zugeordnet), und Hinweise: Vergangenes, das nicht mehr zählt (Einnahme oder
-    Ausgabe mit „bis“, einmalige Zahlung, Auszahlung, Verkauf, Kreditende), Stände älter als 12 Monate, alte Bankdaten
-    vom Surface, ein Fehler des Bank-Hubs oder eine Freigabe, die in weniger als 14 Tagen endet. Leere Themen haben
+    Ausgabe mit „bis“, einmalige Zahlung, Auszahlung, Verkauf, Kreditende), Stände älter als 12 Monate, ein alter Depotbestand
+    vom Surface (nicht, solange eigene Kurse aktuell sind; gleiche Regel wie der Hinweis oben), ein Fehler des Bank-Hubs oder eine Freigabe, die in weniger als 14 Tagen endet. Leere Themen haben
     keinen Punkt; Haushalt, Annahmen und Ziele sind Pflicht (`public/lib/zustand.js`).
   - **Bank-Hub:** Kontostände kommen täglich aus dem [Bank-Hub](https://github.com/signbotsgitti/bankhub) (gleiche
     Datenbank, gleiches Kennwort; geladen über sein Modul `anbindung-v1.js`). Zugeordnet wird über die letzten vier

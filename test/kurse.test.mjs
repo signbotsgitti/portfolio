@@ -2,7 +2,7 @@
 // was heute zu holen ist und wie Antworten der Kursfunktion ins Fach eingehen.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mitKursen, faellig, frei, zaehle, mitSymbolen, mitFx, mitAntwort, passend, leer, isins, symbol, TOLERANZ, BEHALTEN } from "../public/lib/kurse.js";
+import { mitKursen, faellig, frei, zaehle, mitSymbolen, mitFx, mitAntwort, passend, leer, isins, symbol, juengsterBoersentag, TOLERANZ, BEHALTEN } from "../public/lib/kurse.js";
 import { rechne } from "../public/lib/rechnung.js";
 import { wirksam } from "../public/lib/plan.js";
 import { muster } from "./_muster.mjs";
@@ -97,4 +97,25 @@ test("In der Rechnung: Vermögen und Klassen folgen den fortgerechneten Werten",
   const vorher = rechne(wirksam(m, m.plan)), mk = mitKursen(m, k), nachher = rechne(wirksam(mk.stand, m.plan));
   nahe(nachher.gesamt - vorher.gesamt, p.wert * 0.1, "Vermögen steigt um 10 % dieser Position", 0.01);
   assert.equal(mk.stand.heute, "2026-12-14"); assert.equal(mk.stand.depots[0].positionen[0].bankWert, p.wert);
+});
+
+test("Am Wochenende ist mit den Freitagskursen nichts fällig", () => {
+  const SA = "2026-12-19", SO = "2026-12-20", MO = "2026-12-21";
+  assert.deepEqual([juengsterBoersentag("2026-12-18"), juengsterBoersentag(SA), juengsterBoersentag(SO), juengsterBoersentag(MO), juengsterBoersentag("2027-01-03")], ["2026-12-18", "2026-12-18", "2026-12-18", MO, "2027-01-01"]);
+  const sym = { [A]: { l: [{ s: "MUA.DEX", w: "EUR", platz: "Xetra" }], i: 0 }, [B]: { l: [{ s: "MUB", w: "USD", platz: "USA" }], i: 0 }, [C]: { l: [], i: 0 }, [D]: { l: [{ s: "MUD.DEX", w: "EUR", platz: "Xetra" }], i: 0 } };
+  const reihe = (bis) => [["2026-12-16", 50], ["2026-12-17", 51], ...(bis >= "2026-12-18" ? [["2026-12-18", 52]] : [])];
+  const fach = (am, bisA, bisB, fxBis, fxAm) => ({ ...leer("alphavantage"), sym, fxAm,
+    k: { [A]: { r: reihe(bisA), w: "EUR", s: "MUA.DEX", am }, [B]: { r: reihe(bisB), w: "USD", s: "MUB", am }, [D]: { r: reihe("2026-12-18"), w: "EUR", s: "MUD.DEX", am } },
+    fx: { USD: fxBis >= "2026-12-18" ? [["2026-12-17", 1.05], ["2026-12-18", 1.06]] : [["2026-12-17", 1.05]] } });
+  // Freitag abends alles geholt: Samstag und Sonntag nichts, Montag wieder alles
+  const fr = fach("2026-12-18", "2026-12-18", "2026-12-18", "2026-12-18", "2026-12-18");
+  assert.deepEqual([faellig(stand(), fr, SA), faellig(stand(), fr, SO)], [{ symbole: [], kurse: [], fx: [] }, { symbole: [], kurse: [], fx: [] }]);
+  assert.deepEqual(faellig(stand(), fr, MO), { symbole: [], kurse: [A, B, D], fx: ["USD"] });
+  // Freitag vor Börsenschluss geholt (Kurse bis Donnerstag): am Samstag einmal; liefert die Quelle den Freitag noch nicht, am Sonntag noch einmal
+  const vorSchluss = fach("2026-12-18", "2026-12-17", "2026-12-18", "2026-12-17", "2026-12-18");
+  assert.deepEqual(faellig(stand(), vorSchluss, SA), { symbole: [], kurse: [A], fx: ["USD"] });
+  const nachgeholt = fach(SA, "2026-12-17", "2026-12-18", "2026-12-18", SA);
+  assert.deepEqual([faellig(stand(), nachgeholt, SA).kurse, faellig(stand(), nachgeholt, SO)], [[], { symbole: [], kurse: [A], fx: [] }]);
+  // eine Währung ohne Kurse ist immer fällig
+  assert.deepEqual(faellig(stand(), { ...fr, fx: {} }, SO).fx, ["USD"]);
 });
