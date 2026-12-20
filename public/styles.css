@@ -75,7 +75,7 @@ button { font: inherit; color: inherit; }
    als der sichere Bereich. Die Kopfzeile rückt darunter. */
 @supports (-webkit-touch-callout: none) {
   @media (display-mode: standalone) {
-    #app { padding-top: calc(env(safe-area-inset-top) + 32px); }
+    #app { padding-top: calc(env(safe-area-inset-top) + 23px); } /* am iPhone ausprobiert: höher wird die obere Zeile unscharf */
   }
 }
 .kopf-knoepfe { display: flex; align-items: center; margin-right: -8px; }
